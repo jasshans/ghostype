@@ -101,8 +101,10 @@ struct AboutPaneView: View {
 
     @ViewBuilder
     private var uninstallText: some View {
-        let dataDirectory = BundledRuntimeLocator.userRuntimeDirectoryURL().deletingLastPathComponent().path
-        Text("Remove Ghostype from Applications. To fully clean up model data, delete \(dataDirectory).")
+        Text(
+            "Remove Ghostype from Applications. To also remove downloaded models, delete " +
+                "~/Library/Application Support/Ghostype."
+        )
         .font(.caption)
         .foregroundStyle(.secondary)
     }

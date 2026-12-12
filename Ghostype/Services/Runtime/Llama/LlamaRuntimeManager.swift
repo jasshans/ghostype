@@ -42,6 +42,7 @@ final class LlamaRuntimeManager: ObservableObject {
     convenience init() {
         var configuration = LlamaRuntimeConfiguration.default
         configuration.modelLoadingMode = LlamaModelLoadingMode.preferred(from: .standard)
+        configuration.quantizedKVCacheEnabled = SpeedSettings.isQuantizedKVCacheEnabled(.standard)
         self.init(
             configuration: configuration,
             runtimeLocator: BundledRuntimeLocator()

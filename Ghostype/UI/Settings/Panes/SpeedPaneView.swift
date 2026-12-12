@@ -20,6 +20,7 @@ struct SpeedPaneView: View {
     @AppStorage(SuggestionSpeedStats.lastLatencyKey) private var lastLatencyMs = 0
     @AppStorage(SpeedSettings.promptTokensKey) private var promptTokens = SpeedSettings.promptTokensRange.upperBound
     @AppStorage(SpeedSettings.modelLoadingModeKey) private var modelLoadingMode = LlamaModelLoadingMode.mmapAndMlock.rawValue
+    @AppStorage(SpeedSettings.quantizedKVCacheKey) private var quantizedKVCache = false
 
     var body: some View {
         SettingsPaneScaffold {
@@ -40,6 +41,15 @@ struct SpeedPaneView: View {
                     }
                     .labelsHidden()
                     .frame(width: 150)
+                }
+                Toggle(isOn: $quantizedKVCache) {
+                    SettingsRowLabel(
+                        title: "8-bit KV cache",
+                        description: "Use less memory for the local model's working cache. It may also " +
+                            "improve generation speed on some Macs, with a small possible change in prediction " +
+                            "quality. Open Source models only.",
+                        systemImage: "memorychip"
+                    )
                 }
                 Text("Restart Ghostype to apply this setting.")
                     .font(.caption)

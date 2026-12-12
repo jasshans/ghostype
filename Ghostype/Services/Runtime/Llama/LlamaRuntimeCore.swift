@@ -98,7 +98,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
             configuration.gpuLayerCount,
             configuration.contextWindowTokens,
             configuration.batchSize,
-            configuration.modelLoadingMode == .mmapAndMlock
+            configuration.modelLoadingMode == .mmapAndMlock,
+            configuration.quantizedKVCacheEnabled
         )
 
         guard status == .ok else {

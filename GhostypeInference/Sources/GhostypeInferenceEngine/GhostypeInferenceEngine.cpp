@@ -518,9 +518,10 @@ GhostypeInferenceEngine::~GhostypeInferenceEngine() {
 // ---------------------------------------------------------------------------
 
 EngineStatus GhostypeInferenceEngine::loadModel(const char* path, int gpu_layers,
-                                             int context_window_tokens,
-                                             int batch_size,
-                                             bool lock_memory) {
+                                                int context_window_tokens,
+                                                int batch_size,
+                                                bool lock_memory,
+                                                bool quantized_kv_cache) {
     if (!impl_ || !path) return EngineStatus::error;
 
     if (impl_->model && impl_->model_path == path) {
@@ -581,6 +582,12 @@ EngineStatus GhostypeInferenceEngine::loadModel(const char* path, int gpu_layers
     ctx_params.n_threads = static_cast<int32_t>(impl_->thread_count);
     ctx_params.n_threads_batch = static_cast<int32_t>(impl_->thread_count);
     ctx_params.offload_kqv = true;
+    if (quantized_kv_cache) {
+        // Q8 KV stores reduce cache memory and memory traffic. This is opt-in because cache
+        // quantization is experimental and can cause small model-specific output differences.
+        ctx_params.type_k = GGML_TYPE_Q8_0;
+        ctx_params.type_v = GGML_TYPE_Q8_0;
+    }
     // Size the sliding-window cache like the full-attention cache so no position inside the
     // context window is ever overwritten. That keeps `llama_memory_seq_rm` suffix trims valid for
     // SWA models, which is what lets each keystroke decode only its changed tail. The cost is KV
@@ -589,6 +596,13 @@ EngineStatus GhostypeInferenceEngine::loadModel(const char* path, int gpu_layers
     ctx_params.swa_full = true;
 
     impl_->shared_ctx = llama_init_from_model(impl_->model, ctx_params);
+    if (!impl_->shared_ctx && quantized_kv_cache) {
+        // Some model/backend combinations do not support quantized KV. Retry with llama.cpp's
+        // default cache types so enabling the preference never makes a model unusable.
+        ctx_params.type_k = GGML_TYPE_F16;
+        ctx_params.type_v = GGML_TYPE_F16;
+        impl_->shared_ctx = llama_init_from_model(impl_->model, ctx_params);
+    }
     if (!impl_->shared_ctx) {
         llama_model_free(impl_->model);
         impl_->model = nullptr;
