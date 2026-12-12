@@ -206,6 +206,7 @@ struct LlamaRuntimeConfiguration: Equatable, Sendable {
     let batchSize: Int32
     let gpuLayerCount: Int32
     var modelLoadingMode: LlamaModelLoadingMode
+    var quantizedKVCacheEnabled: Bool
 
     init(
         runtimeDirectoryPath: String?,
@@ -213,7 +214,8 @@ struct LlamaRuntimeConfiguration: Equatable, Sendable {
         contextWindowTokens: Int32,
         batchSize: Int32,
         gpuLayerCount: Int32,
-        modelLoadingMode: LlamaModelLoadingMode = .mmapAndMlock
+        modelLoadingMode: LlamaModelLoadingMode = .mmapAndMlock,
+        quantizedKVCacheEnabled: Bool = false
     ) {
         self.runtimeDirectoryPath = runtimeDirectoryPath
         self.preferredModelNames = preferredModelNames
@@ -221,6 +223,7 @@ struct LlamaRuntimeConfiguration: Equatable, Sendable {
         self.batchSize = batchSize
         self.gpuLayerCount = gpuLayerCount
         self.modelLoadingMode = modelLoadingMode
+        self.quantizedKVCacheEnabled = quantizedKVCacheEnabled
     }
 
     /// Order matters here: the locator picks the first GGUF that exists.

@@ -235,6 +235,13 @@ enum SpeedSettings {
     static let lightScreenReadingKey = "ghostypeSpeedLightScreenReading"
     static let hostTextCheckIntervalKey = "ghostypeSpeedHostTextCheckIntervalMs"
     static let modelLoadingModeKey = "ghostypeSpeedModelLoadingMode"
+    nonisolated static let quantizedKVCacheKey = "ghostypeSpeedQuantizedKVCache"
+
+    /// Default OFF to preserve existing prediction behavior; Q8 cache is an opt-in local-model
+    /// memory optimization and is read when the runtime is constructed.
+    nonisolated static func isQuantizedKVCacheEnabled(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: quantizedKVCacheKey) as? Bool ?? false
+    }
 
     /// Default ON: keystrokes already force a focus read, so the timer only has to catch clicks
     /// and app switches quickly while a suggestion is on screen.

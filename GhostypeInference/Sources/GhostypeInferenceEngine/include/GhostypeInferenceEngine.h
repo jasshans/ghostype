@@ -63,7 +63,8 @@ public:
     // Model lifecycle
     EngineStatus loadModel(const char* path, int gpu_layers,
                            int context_window_tokens, int batch_size,
-                           bool lock_memory = true);
+                           bool lock_memory = true,
+                           bool quantized_kv_cache = false);
     void unloadModel();
 
     // Sequence lifecycle
