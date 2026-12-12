@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://jasshans.github.io/ghostype/">
-    <img height="150" alt="Ghostype logo" src=".github/assets/readme/logo.png" />
+    <img height="150" alt="Ghostype app icon" src=".github/assets/readme/ghostype-app-icon.png" />
   </a>
 </p>
 
