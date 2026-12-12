@@ -1,0 +1,316 @@
+import AppKit
+import ApplicationServices
+import XCTest
+@testable import Ghostype
+
+/// End-to-end resolver coverage against a real AX implementation: the suite builds windows with
+/// real AppKit text fields inside the test host, then runs `FocusSnapshotResolver.resolveSnapshot`
+/// on their live `AXUIElement`s. This validates candidate search, capability gating, text-window
+/// slicing, caret-geometry resolution, and snapshot assembly against AppKit's actual AX surface
+/// instead of mocks. Skips (rather than fails) where self-process AX is unavailable, e.g. an
+/// untrusted headless CI runner.
+@MainActor
+final class FocusSnapshotResolverLiveTests: XCTestCase {
+    private static var window: NSWindow?
+    private static var textView: NSTextView?
+    private static var secureField: NSSecureTextField?
+
+    private static let bodyText = "Pack my box with five dozen liquor jugs"
+
+    private func requireElements() throws -> (text: AXUIElement, secure: AXUIElement) {
+        if let text = Self.textElement, let secure = Self.secureElement {
+            return (text, secure)
+        }
+
+        if Self.window == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 160, y: 160, width: 460, height: 240),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            window.isReleasedWhenClosed = false
+            window.title = "Ghostype resolver test host"
+            let textView = NSTextView(frame: NSRect(x: 10, y: 60, width: 440, height: 170))
+            textView.string = Self.bodyText
+            textView.font = NSFont(name: "Helvetica", size: 13) ?? NSFont.systemFont(ofSize: 13)
+            textView.setAccessibilityIdentifier("ghostype-resolver-test-field")
+            let secureField = NSSecureTextField(frame: NSRect(x: 10, y: 16, width: 200, height: 24))
+            secureField.stringValue = "hunter2"
+            window.contentView?.addSubview(textView)
+            window.contentView?.addSubview(secureField)
+            window.orderFrontRegardless()
+            window.makeFirstResponder(textView)
+            Self.window = window
+            Self.textView = textView
+            Self.secureField = secureField
+        }
+
+        let appElement = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            if let text = Self.textElement, let secure = Self.secureElement {
+                return (text, secure)
+            }
+            _ = Self.cacheElements(under: appElement, depth: 0)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        throw XCTSkip("Self-process AX is unavailable in this environment")
+    }
+
+    private static var textElement: AXUIElement?
+    private static var secureElement: AXUIElement?
+
+    private static func cacheElements(under element: AXUIElement, depth: Int) -> Bool {
+        guard depth <= 8 else { return false }
+        let role = AXHelper.stringValue(for: kAXRoleAttribute as CFString, on: element)
+        if role == (kAXTextAreaRole as String),
+           AXHelper.accessibilityIdentifier(of: element) == "ghostype-resolver-test-field" {
+            textElement = element
+        }
+        if role == (kAXTextFieldRole as String),
+           AXHelper.stringValue(for: kAXSubroleAttribute as CFString, on: element) == "AXSecureTextField" {
+            secureElement = element
+        }
+        if textElement != nil, secureElement != nil {
+            return true
+        }
+        for child in AXHelper.childElements(of: element) where cacheElements(under: child, depth: depth + 1) {
+            return true
+        }
+        return false
+    }
+
+    private var resolver: FocusSnapshotResolver {
+        FocusSnapshotResolver()
+    }
+
+    func test_resolveSnapshot_supportedFieldCarriesTextSelectionAndGeometry() throws {
+        let elements = try requireElements()
+        Self.textView?.setSelectedRange(NSRange(location: 8, length: 0))
+
+        let snapshot = resolver.resolveSnapshot(
+            focusedElement: elements.text,
+            application: NSRunningApplication.current,
+            focusChangeSequence: 42
+        )
+
+        guard case .supported = snapshot.capability else {
+            return XCTFail("Expected supported, got \(snapshot.capability.summary)")
+        }
+        guard let context = snapshot.context else {
+            return XCTFail("Supported snapshot must carry a context")
+        }
+        XCTAssertEqual(context.precedingText, "Pack my ")
+        XCTAssertEqual(context.trailingText, "box with five dozen liquor jugs")
+        XCTAssertEqual(context.selection.length, 0)
+        XCTAssertEqual(context.focusChangeSequence, 42)
+        XCTAssertFalse(context.isSecure)
+        XCTAssertFalse(context.caretRect.isEmpty, "A real caret rect must resolve from live AX")
+        XCTAssertNotEqual(context.caretQuality, .estimated, "AppKit serves real text geometry")
+        XCTAssertEqual(context.inputFrameRect?.isEmpty, false)
+        XCTAssertEqual(context.processIdentifier, ProcessInfo.processInfo.processIdentifier)
+        XCTAssertEqual(context.resolvedFieldStyle?.fontPointSize, 13)
+    }
+
+    func test_resolveSnapshot_selectionRangeBlocksAssistance() throws {
+        let elements = try requireElements()
+        Self.textView?.setSelectedRange(NSRange(location: 0, length: 4))
+        defer { Self.textView?.setSelectedRange(NSRange(location: 8, length: 0)) }
+
+        let snapshot = resolver.resolveSnapshot(
+            focusedElement: elements.text,
+            application: NSRunningApplication.current
+        )
+
+        guard case let .blocked(reason) = snapshot.capability else {
+            return XCTFail("Expected blocked, got \(snapshot.capability.summary)")
+        }
+        XCTAssertTrue(reason.contains("selected"))
+        XCTAssertNotNil(snapshot.context, "Blocked snapshots still carry context for diagnostics")
+    }
+
+    func test_resolveSnapshot_secureFieldIsBlockedNotUnsupported() throws {
+        let elements = try requireElements()
+
+        let snapshot = resolver.resolveSnapshot(
+            focusedElement: elements.secure,
+            application: NSRunningApplication.current
+        )
+
+        guard case let .blocked(reason) = snapshot.capability else {
+            return XCTFail("Expected blocked, got \(snapshot.capability.summary)")
+        }
+        XCTAssertTrue(reason.contains("Secure"), "Got: \(reason)")
+        // The verdict comes before any read of the field, so its contents never reach a snapshot.
+        XCTAssertNil(snapshot.context)
+    }
+
+    func test_resolveSnapshot_nonEditableElementHasDeterministicCapability() throws {
+        _ = try requireElements()
+
+        let appElement = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        var windowValue: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowValue) == .success,
+              let windows = windowValue as? [AnyObject],
+              let first = windows.first,
+              CFGetTypeID(first) == AXUIElementGetTypeID() else {
+            throw XCTSkip("Window AX element unavailable")
+        }
+        let windowElement = unsafeBitCast(first, to: AXUIElement.self)
+
+        let snapshot = resolver.resolveSnapshot(
+            focusedElement: windowElement,
+            application: NSRunningApplication.current
+        )
+
+        // Whichever editable the candidate walk happens to find (the window owns a text view and a
+        // secure field), the shape must match the resolver's contract: supported and blocked
+        // snapshots always carry context (blocked keeps it for diagnostics), unsupported never does.
+        switch snapshot.capability {
+        case .supported, .blocked:
+            XCTAssertNotNil(snapshot.context)
+        case .unsupported:
+            XCTAssertNil(snapshot.context)
+        }
+    }
+
+    func test_resolveSnapshot_caretWindowBoundsLargeDocuments() throws {
+        let elements = try requireElements()
+        let hugePrefix = String(repeating: "a", count: 6_000)
+        Self.textView?.string = hugePrefix + "tail"
+        Self.textView?.setSelectedRange(NSRange(location: 6_000, length: 0))
+        defer {
+            Self.textView?.string = Self.bodyText
+            Self.textView?.setSelectedRange(NSRange(location: 8, length: 0))
+        }
+
+        let snapshot = resolver.resolveSnapshot(
+            focusedElement: elements.text,
+            application: NSRunningApplication.current
+        )
+
+        guard let context = snapshot.context else {
+            return XCTFail("Expected a context for the large document")
+        }
+        XCTAssertLessThanOrEqual(
+            context.precedingText.utf16.count,
+            FocusSnapshotResolver.focusedTextContextWindowUTF16,
+            "The caret window must cap what flows into equality checks and signatures"
+        )
+        XCTAssertTrue(context.precedingText.allSatisfy { $0 == "a" })
+        XCTAssertEqual(context.trailingText, "tail")
+    }
+}
+
+/// The sign-in field gate (`CredentialFieldDetector`) wired through the live resolver: a real
+/// single-line AppKit field, read over AX, so the attribute reads, the per-session label cache, and
+/// the per-poll typed-text check are exercised together rather than only as pure strings.
+@MainActor
+final class FocusSnapshotResolverCredentialLiveTests: XCTestCase {
+    private static let fieldIdentifier = "ghostype-resolver-credential-field"
+
+    private var window: NSWindow?
+    private var field: NSTextField?
+
+    override func tearDown() {
+        window?.orderOut(nil)
+        window = nil
+        field = nil
+        super.tearDown()
+    }
+
+    /// Hosts one editing `NSTextField` and returns its AX element, or skips where self-process AX
+    /// is unavailable.
+    private func makeFieldElement(placeholder: String, text: String) throws -> AXUIElement {
+        let window = NSWindow(
+            contentRect: NSRect(x: 220, y: 220, width: 360, height: 80),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let field = NSTextField(frame: NSRect(x: 10, y: 28, width: 300, height: 24))
+        field.placeholderString = placeholder
+        field.setAccessibilityIdentifier(Self.fieldIdentifier)
+        window.contentView?.addSubview(field)
+        window.orderFrontRegardless()
+        self.window = window
+        self.field = field
+        setText(text)
+
+        let appElement = AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            if let element = Self.findField(under: appElement, depth: 0) {
+                return element
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        throw XCTSkip("Self-process AX is unavailable in this environment")
+    }
+
+    /// Replaces the text the way typing would leave it: field editor active, caret at the end.
+    private func setText(_ text: String) {
+        guard let window, let field else { return }
+        window.makeFirstResponder(nil)
+        field.stringValue = text
+        window.makeFirstResponder(field)
+        field.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+    }
+
+    private static func findField(under element: AXUIElement, depth: Int) -> AXUIElement? {
+        guard depth <= 8 else { return nil }
+        if AXHelper.stringValue(for: kAXRoleAttribute as CFString, on: element) == (kAXTextFieldRole as String),
+           AXHelper.accessibilityIdentifier(of: element) == fieldIdentifier {
+            return element
+        }
+        for child in AXHelper.childElements(of: element) {
+            if let found = findField(under: child, depth: depth + 1) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private func capability(of element: AXUIElement, focusChangeSequence: UInt64, resolver: FocusSnapshotResolver) -> FocusCapability {
+        resolver.resolveSnapshot(
+            focusedElement: element,
+            application: NSRunningApplication.current,
+            focusChangeSequence: focusChangeSequence
+        ).capability
+    }
+
+    func test_signInPlaceholderBlocksTheField_andLabelsAreReadAtMostOncePerInterval() throws {
+        let element = try makeFieldElement(placeholder: "Email or phone", text: "realdeepdark")
+        var now: TimeInterval = 100
+        let resolver = FocusSnapshotResolver(uptime: { now })
+        let credentialBlock = FocusCapability.blocked(CredentialFieldDetector.blockedReason)
+        let interval = FocusSnapshotResolver.credentialLabelRefreshInterval
+
+        XCTAssertEqual(capability(of: element, focusChangeSequence: 7, resolver: resolver), credentialBlock)
+
+        // Within the interval a poll reuses the reading, so a relabel is not seen yet...
+        field?.placeholderString = "Notes"
+        now += interval / 2
+        XCTAssertEqual(capability(of: element, focusChangeSequence: 7, resolver: resolver), credentialBlock)
+        // ...and once it has passed, the same session reads the field again.
+        now += interval
+        XCTAssertNotEqual(capability(of: element, focusChangeSequence: 7, resolver: resolver), credentialBlock)
+
+        // A new focus session reads at once, however fresh the last reading is.
+        field?.placeholderString = "Email or phone"
+        XCTAssertEqual(capability(of: element, focusChangeSequence: 8, resolver: resolver), credentialBlock)
+    }
+
+    func test_typedAddressBlocksAnUnlabelledField_onTheNextPoll() throws {
+        let element = try makeFieldElement(placeholder: "Account", text: "alice")
+        let resolver = FocusSnapshotResolver()
+        let credentialBlock = FocusCapability.blocked(CredentialFieldDetector.blockedReason)
+
+        XCTAssertNotEqual(capability(of: element, focusChangeSequence: 3, resolver: resolver), credentialBlock)
+        // Same focus session: the typed text is judged on every poll, unlike the cached labels.
+        setText("alice@")
+        XCTAssertEqual(capability(of: element, focusChangeSequence: 3, resolver: resolver), credentialBlock)
+    }
+}

@@ -1,0 +1,23 @@
+# Bundled dependency license texts
+
+License texts were collected on September 24, 2026 and are reproduced unmodified.
+The table lists the dependencies still bundled in this checkout.
+
+| Component | Source version | License file |
+| --- | --- | --- |
+| Sparkle | `2.9.1` | `Sparkle-LICENSE.txt` |
+| GhostypeInference | Adapted from FuJacob/cotabbyinference at `7574a21516c65fc31f5cf8ef7380a03412eed480` plus local changes; original MIT notice retained | `GhostypeInference-MIT.txt` |
+| llama.cpp | `b9310` | `Llama.cpp-MIT.txt` |
+| swift-log | `9c6fb14227f55d8f711ce3847dc2f419fb0ecacb` (1.15.1) | `SwiftLog-Apache-2.0.txt` |
+| LaunchAtLogin-Modern | `a04ec1c363be3627734f6dad757d82f5d4fa8fcc` (1.1.0) | `LaunchAtLogin-MIT.txt` |
+| Web fonts (Inter, Lato, Roboto, Open Sans, Nunito, Nunito Sans, Source Sans 3, Source Code Pro, JetBrains Mono) | google/fonts `47d54ca1ebb14fd864695f1d39dc734f39017c33`, retrieved October 17, 2026 | `<Family>-OFL.txt` |
+| GitHub gemoji | Upstream LICENSE retrieved September 24, 2026; the emoji data predates this rebranding | `Gemoji-MIT.txt` |
+
+Upstream repositories: [Sparkle](https://github.com/sparkle-project/Sparkle), [FuJacob/cotabbyinference](https://github.com/FuJacob/cotabbyinference) (source attribution for the adapted GhostypeInference bridge),
+[llama.cpp](https://github.com/ggml-org/llama.cpp),
+[swift-log](https://github.com/apple/swift-log),
+[LaunchAtLogin](https://github.com/sindresorhus/LaunchAtLogin-Modern),
+[gemoji](https://github.com/github/gemoji).
+
+SymSpell, Google Ngram, and dictionary notices are in the root THIRD_PARTY_LICENSES.md and the
+SpellingDictionaries resources. These files supplement those notices; they do not replace them.

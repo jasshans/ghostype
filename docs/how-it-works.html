@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="A simple guide to how Ghostype reads the active field, creates a suggestion, and accepts text.">
+  <title>How Ghostype works</title>
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="wordmark" href="./" aria-label="Ghostype home"><span class="mark" aria-hidden="true">G</span> Ghostype</a>
+    <nav aria-label="Main navigation">
+      <a aria-current="page" href="how-it-works.html">How it works</a>
+      <a href="get-started.html">Tutorials</a>
+      <a data-repo-path="releases" href="https://github.com/jasshans/ghostype/releases">Releases</a>
+    </nav>
+  </header>
+
+  <main class="page-width article-page">
+    <p class="eyebrow">A short guide</p>
+    <h1>How Ghostype works</h1>
+    <p class="article-lead">Ghostype follows a small loop: notice the active text field, prepare a bounded request, show a continuation, and let you decide what to keep.</p>
+
+    <div class="steps-list">
+      <section class="step-card">
+        <span class="step-index">1</span>
+        <div><h2>Find the field you are using</h2><p>Ghostype uses macOS Accessibility and keyboard permissions to identify the focused text field and follow typing. It does not activate in fields it recognizes as secure.</p></div>
+      </section>
+      <section class="step-card">
+        <span class="step-index">2</span>
+        <div><h2>Prepare useful context</h2><p>The request can include the text around your cursor and the writing settings you chose. Screen text and clipboard context are optional and can be changed in Settings.</p></div>
+      </section>
+      <section class="step-card">
+        <span class="step-index">3</span>
+        <div><h2>Choose where a suggestion comes from</h2><p>Apple Intelligence and local models generate on your Mac. If you choose an OpenAI-compatible endpoint, Ghostype sends a bounded request to that endpoint. Model downloads and update checks also use the network.</p></div>
+      </section>
+      <section class="step-card">
+        <span class="step-index">4</span>
+        <div><h2>Accept only what you want</h2><p>A faint continuation appears beside the cursor. Press Tab to accept the next word. Keep typing to move on, or use your full-accept shortcut when you want more at once.</p></div>
+      </section>
+    </div>
+
+    <aside class="note-card">
+      <h2>Your settings are in charge</h2>
+      <p>You can pause Ghostype, choose which apps it works in, change the accept shortcut, turn off screen context, and select a different engine at any time.</p>
+      <a class="text-link" href="get-started.html">Set it up step by step <span aria-hidden="true">→</span></a>
+    </aside>
+  </main>
+
+  <footer class="site-footer page-width">
+    <a class="wordmark" href="./"><span class="mark" aria-hidden="true">G</span> Ghostype</a>
+    <p>Keep it simple!</p>
+    <div class="footer-links"><a href="./">Home</a><a href="get-started.html">Tutorials</a><a data-repo-path="" href="https://github.com/jasshans/ghostype">Source</a></div>
+  </footer>
+  <script>
+    (() => {
+      const owner = window.location.hostname.split(".")[0];
+      const firstPathSegment = window.location.pathname.split("/").filter(Boolean)[0];
+      const repository = firstPathSegment || "ghostype";
+      document.querySelectorAll("[data-repo-path]").forEach((link) => {
+        const path = link.dataset.repoPath;
+        link.href = `https://github.com/${owner}/${repository}${path ? `/${path}` : ""}`;
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,138 @@
+import Combine
+import Foundation
+
+/// Local, always-on counters that answer "is suggestion quality improving for real use": how many
+/// completions were generated, how many were shown, why the withheld ones were withheld, and how
+/// many shown suggestions the user actually accepted.
+///
+/// Latency tracking (`PerformanceMetricsStore`) stays opt-in because it records per-request rows;
+/// these are lifetime counters with zero content, so they run unconditionally and survive restarts.
+/// Acceptance rate (accepted / shown) is the closest thing to ground truth the app can measure on
+/// device, and the suppression histogram tells the difference between "the model produced nothing"
+/// and "a specific guard fired", which otherwise only exists scattered through debug-only JSONL.
+@MainActor
+final class SuggestionQualityMetricsStore: ObservableObject {
+    struct Counters: Codable, Equatable {
+        var generated = 0
+        var shown = 0
+        /// Sessions the user accepted at least once. Counted per suggestion, not per Tab press,
+        /// so word-by-word acceptance of one suggestion is one acceptance.
+        var acceptedSuggestions = 0
+        /// Keyed by `CompletionSuppressionReason` raw values plus coordinator-level reasons
+        /// (the seam guard verdicts). String-keyed so new reasons never need a schema migration.
+        var suppressedByReason: [String: Int] = [:]
+        var firstRecordedAt: Date?
+
+        var suppressedTotal: Int { suppressedByReason.values.reduce(0, +) }
+
+        var acceptanceRate: Double? {
+            guard shown > 0 else { return nil }
+            return Double(acceptedSuggestions) / Double(shown)
+        }
+    }
+
+    @Published private(set) var counters: Counters
+    @Published private(set) var ratingLog: AcceptedSuggestionRatingLog
+    /// Off by default: rating needs the accepted text kept on this Mac.
+    @Published private(set) var isRatingEnabled: Bool
+
+    private let userDefaults: UserDefaults
+    private static let defaultsKey = "ghostypeQualityMetricsCounters"
+    static let ratingLogKey = "ghostypeAcceptedSuggestionRatings"
+    static let ratingEnabledKey = "ghostypeAcceptedSuggestionRatingEnabled"
+
+    /// Stored-property @MainActor classes deallocated inside app-hosted tests double-free without
+    /// an explicitly nonisolated deinit (the isolated-deinit runtime path over-releases). Same
+    /// workaround as the other main-actor stores exercised by tests.
+    nonisolated deinit {}
+
+    init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+        if let data = userDefaults.data(forKey: Self.defaultsKey),
+           let decoded = try? JSONDecoder().decode(Counters.self, from: data) {
+            counters = decoded
+        } else {
+            counters = Counters()
+        }
+        isRatingEnabled = userDefaults.bool(forKey: Self.ratingEnabledKey)
+        if let data = userDefaults.data(forKey: Self.ratingLogKey),
+           let decoded = try? JSONDecoder().decode(AcceptedSuggestionRatingLog.self, from: data) {
+            ratingLog = decoded
+        } else {
+            ratingLog = AcceptedSuggestionRatingLog()
+        }
+    }
+
+    // MARK: - Ratings
+
+    func setRatingEnabled(_ enabled: Bool) {
+        isRatingEnabled = enabled
+        userDefaults.set(enabled, forKey: Self.ratingEnabledKey)
+        if !enabled { clearRatings() }
+    }
+
+    func recordAcceptedForRating(text: String, appIdentifier: String, isSecure: Bool) {
+        guard isRatingEnabled else { return }
+        var log = ratingLog
+        guard log.recordAccepted(text: text, appIdentifier: appIdentifier, isSecure: isSecure) != nil else { return }
+        saveRatingLog(log)
+    }
+
+    func rate(_ id: UUID, _ rating: AcceptedSuggestionRatingLog.Rating?) {
+        var log = ratingLog
+        log.rate(id, rating)
+        saveRatingLog(log)
+    }
+
+    func clearRatings() {
+        ratingLog = AcceptedSuggestionRatingLog()
+        userDefaults.removeObject(forKey: Self.ratingLogKey)
+    }
+
+    private func saveRatingLog(_ log: AcceptedSuggestionRatingLog) {
+        ratingLog = log
+        if let data = try? JSONEncoder().encode(log) {
+            userDefaults.set(data, forKey: Self.ratingLogKey)
+        }
+    }
+
+    func recordGenerated() {
+        mutate { $0.generated += 1 }
+    }
+
+    /// A local word ending can recover an engine-suppressed request. Reclassify that same request
+    /// instead of counting it as both hidden and shown; the raw engine outcome remains in logs.
+    func recordShown(recoveringSuppression reason: String? = nil) {
+        mutate {
+            if let reason, let count = $0.suppressedByReason[reason], count > 0 {
+                if count == 1 { $0.suppressedByReason.removeValue(forKey: reason) } else { $0.suppressedByReason[reason] = count - 1 }
+            }
+            $0.shown += 1
+        }
+    }
+
+    func recordAcceptedSuggestion() {
+        mutate { $0.acceptedSuggestions += 1 }
+    }
+
+    func recordSuppressed(reason: String) {
+        mutate { $0.suppressedByReason[reason, default: 0] += 1 }
+    }
+
+    func reset() {
+        counters = Counters()
+        userDefaults.removeObject(forKey: Self.defaultsKey)
+    }
+
+    private func mutate(_ change: (inout Counters) -> Void) {
+        var updated = counters
+        change(&updated)
+        if updated.firstRecordedAt == nil {
+            updated.firstRecordedAt = Date()
+        }
+        counters = updated
+        if let data = try? JSONEncoder().encode(updated) {
+            userDefaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+}
