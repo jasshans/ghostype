@@ -1,0 +1,636 @@
+import AppKit
+import Foundation
+import Logging
+
+/// File overview:
+/// Polls the Accessibility tree on a fixed timer and publishes the latest `FocusSnapshot`.
+///
+/// Polling is intentionally the only focus-change source. AXObserver delivery is inconsistent in
+/// several host apps, and a hybrid push/poll design creates ordering ambiguity. A single polling
+/// loop gives Ghostype predictable eventual consistency: every tick re-reads the current frontmost
+/// focused element and repairs stale state within one poll interval.
+@MainActor
+final class FocusTracker {
+    var onSnapshotChange: ((FocusSnapshot) -> Void)?
+    var onPoll: ((FocusPollingEvent) -> Void)?
+
+    private(set) var snapshot: FocusSnapshot = .inactive {
+        didSet {
+            onSnapshotChange?(snapshot)
+        }
+    }
+
+    private var pollInterval: TimeInterval
+    private let permissionProvider: @MainActor () -> Bool
+    private let ignoredBundleIdentifier: String?
+    /// AX identifier of the one element inside Ghostype's own UI that is allowed to be captured: the
+    /// Context pane's live-preview field. `nil` (the default) keeps the strict "never complete in our
+    /// own process" rule with no exception. Keyed on AX identity rather than bundle so every other
+    /// element in Ghostype's windows stays blocked.
+    private let selfCaptureAllowedElementIdentifier: String?
+    /// Returns true when the focused app's bundle should NOT have its AX tree deep-walked. The
+    /// gate runs after the cheap system-wide focused-element query but before the expensive
+    /// candidate-elements walk in `FocusSnapshotResolver`. macOS popovers (Calendar's event-detail
+    /// popover, in particular) self-dismiss when AX attribute enumeration runs against them, so
+    /// disabling Ghostype globally or for a specific app must actually stop the walk, not just
+    /// stop generating suggestions on top of it (#476).
+    private let isCaptureSuppressedForBundle: @MainActor (String?) -> Bool
+    private let snapshotResolver: FocusSnapshotResolver
+
+    private var timer: Timer?
+    /// The interval the running `timer` was created with, so idle-backoff transitions can re-arm it
+    /// only when the effective interval actually changes (no per-keystroke timer churn while active).
+    private var scheduledInterval: TimeInterval?
+    private var pollSequence = 0
+    private var focusChangeSequence: UInt64 = 0
+    private var lastFocusedInputSignature: FocusedInputPollingSignature?
+
+    // Idle backoff. When consecutive captures stop producing changes, the timer runs the expensive
+    // AX snapshot walk on a progressively longer stride instead of every tick — the primary fix for
+    // #280, where an 80ms poll kept walking Chrome's Accessibility tree ~12.5x/second (and failing)
+    // even with no focus change and the user's hands off the keyboard. The transitions live in the
+    // pure `FocusPollBackoff` so they can be unit-tested without a live timer.
+    private var backoff = FocusPollBackoff()
+    private let userDefaults: UserDefaults
+
+    // Cached element resolved via cursor hit-testing for Chromium OOPIF editors (e.g. Gmail
+    // compose) that the system-wide focused-element query cannot see. Re-validated each tick via
+    // AXFocused and dropped the instant it loses focus or the frontmost app changes, so it never
+    // masks a real focus change. Paired with `lastChromeProbeSignature` to keep the diagnostic log
+    // to one line per focus-resolution change.
+    private var chromiumHitTestCache: (element: AXUIElement, pid: pid_t)?
+    private var lastChromeProbeSignature: String?
+
+    /// Some apps hide their focused web composer from the system focus query (Codex embeds
+    /// Chromium in a native shell; Meta's Muse app reports a bare AXGroup with no text value).
+    /// The tracker owns this incremental search; small slices avoid blocking typing, and a
+    /// cached field is reused only while AX still marks it focused in the current window.
+    /// The `codex*` ivar names are historical — the walk now serves every bundle in
+    /// `deepSearchBundleIdentifiers`.
+    private var codexSearchWindow: AXUIElement?
+    private var codexSearchStack: [(AXUIElement, Int)] = []
+    private var codexSearchVisits = 0
+    private var codexSearchRetryAt = Date.distantPast
+    private var codexFocusedField: AXUIElement?
+
+    /// Bundle identifiers whose focused web composer may be invisible to the system focus
+    /// query, so the tracker walks the focused window's AX tree directly. Entries must be
+    /// lowercase; matching is case-insensitive.
+    private static let deepSearchBundleIdentifiers: Set<String> = [
+        "com.openai.codex",
+        "com.meta.endo"
+    ]
+
+    // Last bundle identifier we logged as suppressed. Used to emit one log line per
+    // suppression transition instead of one per 50-80ms poll tick.
+    private var lastSuppressedBundleIdentifier: String?
+
+    // Wakes Chromium/Electron web-accessibility trees so their web text becomes readable. Priming
+    // is what turns a Chrome renderer from "AX-unaware" (omnibox-only) into a tree the focus
+    // queries and hit-test fallback can actually resolve.
+    private let chromiumAccessibilityEnabler = ChromiumAccessibilityEnabler()
+
+    init(
+        pollInterval: TimeInterval = 0.08,
+        permissionProvider: @escaping @MainActor () -> Bool,
+        ignoredBundleIdentifier: String?,
+        selfCaptureAllowedElementIdentifier: String? = nil,
+        isCaptureSuppressedForBundle: @escaping @MainActor (String?) -> Bool = { _ in false },
+        snapshotResolver: FocusSnapshotResolver? = nil,
+        userDefaults: UserDefaults = .standard
+    ) {
+        self.pollInterval = pollInterval
+        self.userDefaults = userDefaults
+        self.permissionProvider = permissionProvider
+        self.ignoredBundleIdentifier = ignoredBundleIdentifier
+        self.selfCaptureAllowedElementIdentifier = selfCaptureAllowedElementIdentifier
+        self.isCaptureSuppressedForBundle = isCaptureSuppressedForBundle
+        // Default resolver construction must happen inside the actor-isolated initializer body.
+        // Swift evaluates default parameter expressions before entering the `@MainActor` context.
+        self.snapshotResolver = snapshotResolver ?? FocusSnapshotResolver()
+    }
+
+    /// Starts periodic AX polling and immediately captures an initial snapshot.
+    func start() {
+        guard timer == nil else {
+            refreshNow()
+            return
+        }
+
+        GhostypeLogger.focus.info("Focus polling started at \(Int(self.pollInterval * 1000))ms interval")
+        // Capture once immediately (this also resets idle backoff), then arm the timer at the
+        // resulting effective interval.
+        refreshNow()
+        scheduleTimer()
+    }
+
+    /// Stops polling while leaving the most recent snapshot available to callers.
+    func stop() {
+        GhostypeLogger.focus.info("Focus polling stopped")
+        timer?.invalidate()
+        timer = nil
+        scheduledInterval = nil
+    }
+
+    /// The interval the poll timer should currently run at: the base interval stretched by idle
+    /// backoff. While the user is active the stride is 1, so this is just `pollInterval`.
+    private func effectiveInterval() -> TimeInterval {
+        let relaxed = !isSuggestionVisible && SpeedSettings.isLightFocusChecksEnabled(userDefaults)
+        return (relaxed ? max(pollInterval, Self.relaxedPollInterval) : pollInterval) * Double(backoff.captureStride)
+    }
+
+    /// Base interval while no suggestion is on screen and light focus checks are on. Typing and
+    /// acceptance force a read through `refreshNow`, so the timer then only catches clicks and app
+    /// switches, which tolerate ~150ms. While a ghost shows, the fast base keeps it pinned.
+    static let relaxedPollInterval: TimeInterval = 0.15
+
+    /// Set by the overlay; flips the timer between the fast and relaxed base intervals.
+    var isSuggestionVisible = false {
+        didSet {
+            guard isSuggestionVisible != oldValue else { return }
+            if isSuggestionVisible { backoff.reset() }
+            rescheduleTimerIfIntervalChanged()
+        }
+    }
+
+    /// Creates (or replaces) the poll timer at the current effective interval. Each fire performs
+    /// exactly one capture, so an idle machine wakes the main thread every `base * stride` instead of
+    /// every base tick. The capture cadence is identical to the previous tick-skipping design; only
+    /// the no-op wakeups are removed.
+    private func scheduleTimer() {
+        timer?.invalidate()
+        let interval = effectiveInterval()
+        scheduledInterval = interval
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleTimerTick()
+            }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    /// Re-arms the timer only when idle backoff has moved it to a new effective interval. During
+    /// active use the stride stays at 1, so this is a no-op and avoids per-keystroke timer churn.
+    private func rescheduleTimerIfIntervalChanged() {
+        guard timer != nil, effectiveInterval() != scheduledInterval else {
+            return
+        }
+        scheduleTimer()
+    }
+
+    /// Restarts the polling timer with a new interval. No-op if the interval hasn't changed.
+    func updatePollInterval(_ interval: TimeInterval) {
+        guard interval != pollInterval else {
+            return
+        }
+
+        GhostypeLogger.focus.info("Focus poll interval changed to \(Int(interval * 1000))ms")
+        pollInterval = interval
+
+        // Only restart if a timer is already running.
+        guard timer != nil else {
+            return
+        }
+
+        stop()
+        start()
+    }
+
+    /// Performs a synchronous snapshot capture outside the normal polling cadence.
+    ///
+    /// Other subsystems still call this after input or acceptance events because they know a read is
+    /// useful immediately. The implementation is still polling-style: no event is trusted as state;
+    /// it only triggers another full AX read. An explicit refresh also resets idle backoff, since it
+    /// signals real activity and the poll loop should return to its responsive cadence.
+    func refreshNow() {
+        backoff.reset()
+        performCaptureAndPublish()
+        rescheduleTimerIfIntervalChanged()
+    }
+
+    /// Drops resolver caches whose contents Ghostype just made stale by mutating the focused field
+    /// itself (the static-run walk after a synthetic insert). The next capture pays fresh walks.
+    func invalidateTransientCaretCaches() {
+        snapshotResolver.invalidateStaticRunWalkCache()
+    }
+
+    /// Timer entry point: capture once, fold the result into idle backoff, then re-arm the timer at
+    /// the backoff-derived interval.
+    ///
+    /// While captures keep producing changes (typing, focus churn) the stride stays at 1 and the
+    /// timer stays at the base interval. Once captures stop changing, the stride grows and the timer
+    /// is re-armed to a longer interval, so an idle machine stops waking ~12.5x/second only to skip
+    /// the walk it would not run anyway. That wasteful wake was the dominant idle cost in #280.
+    private func handleTimerTick() {
+        backoff.recordCapture(didChange: performCaptureAndPublish())
+        rescheduleTimerIfIntervalChanged()
+    }
+
+    /// Uptime stamp of the most recent completed capture (timer tick or explicit refresh).
+    /// Backs `millisecondsSinceLastCapture` so pipeline consumers can skip a synchronous AX walk
+    /// when another caller just performed one. Uses uptime (monotonic) so wall-clock adjustments
+    /// cannot fake freshness.
+    private var lastCaptureUptimeNanoseconds: UInt64?
+
+    /// Age of the last capture in milliseconds, or `nil` before the first capture.
+    var millisecondsSinceLastCapture: Int? {
+        guard let lastCaptureUptimeNanoseconds else {
+            return nil
+        }
+
+        let elapsed = DispatchTime.now().uptimeNanoseconds &- lastCaptureUptimeNanoseconds
+        return Int(elapsed / 1_000_000)
+    }
+
+    /// Captures the current snapshot, publishes any change, and reports whether anything changed.
+    /// Returns `true` when the published snapshot or the focused-input identity changed; idle
+    /// backoff uses this to decide whether to stay fast or stretch the poll stride.
+    @discardableResult
+    private func performCaptureAndPublish() -> Bool {
+        pollSequence += 1
+        let capture = captureSnapshot()
+        lastCaptureUptimeNanoseconds = DispatchTime.now().uptimeNanoseconds
+
+        let snapshotChanged = capture.snapshot != snapshot
+        if snapshotChanged {
+            snapshot = capture.snapshot
+        }
+
+        onPoll?(
+            FocusPollingEvent(
+                sequence: pollSequence,
+                focusChangeSequence: focusChangeSequence,
+                didChangeFocusedInput: capture.didChangeFocusedInput,
+                applicationName: capture.snapshot.applicationName,
+                capabilitySummary: capture.snapshot.capability.shortLabel,
+                occurredAt: Date()
+            )
+        )
+
+        return snapshotChanged || capture.didChangeFocusedInput
+    }
+
+    /// A system alert or banner can own the system-wide focused element while the user types into
+    /// the frontmost app (see `SystemUIFocusShadowPolicy`). Ask the frontmost app for its own focused
+    /// element in that case so autocomplete does not vanish for the alert's lifetime; when that
+    /// query fails, the system-wide answer stands as before (and `application` stays nil so the
+    /// owner is resolved from the element, exactly as for any other system-focused element).
+    private func resolvingSystemUIShadow(
+        _ systemFocused: AXUIElement
+    ) -> (element: AXUIElement, application: NSRunningApplication?) {
+        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+              SystemUIFocusShadowPolicy.shouldPreferFrontmostApplication(
+                  owningBundleIdentifier: AXHelper.owningApplication(of: systemFocused)?.bundleIdentifier,
+                  frontmostBundleIdentifier: frontmost.bundleIdentifier
+              ),
+              let appFocused = AXHelper.focusedElement(forApplicationPID: frontmost.processIdentifier)
+        else {
+            return (systemFocused, nil)
+        }
+        return (appFocused, frontmost)
+    }
+
+    /// Every consumer keyed on the focus session (visual context, prediction memory, the KV-cache
+    /// prefix) restarts on a new one, so name the facts that broke continuity (names only, no values).
+    private func logNewFocusSession(
+        next: FocusedInputPollingSignature,
+        previous: FocusedInputPollingSignature?,
+        application: NSRunningApplication
+    ) {
+        guard let previous else { return }
+        let facts = next.changedFacts(since: previous)
+        GhostypeLogger.focus.debug(
+            "New focus session: app=\(application.localizedName ?? "?") changed=\(facts.joined(separator: ","))"
+        )
+    }
+
+    /// Captures the current frontmost application's focused element and reduces it into a snapshot.
+    private func captureSnapshot() -> FocusCaptureResult {
+        guard permissionProvider() else {
+            return inactiveCapture(
+                applicationName: "Accessibility permission missing",
+                bundleIdentifier: nil,
+                capability: .blocked("Accessibility permission is required.")
+            )
+        }
+
+        // Prime the frontmost app's web-AX tree before reading focus, so a Chromium/Electron
+        // renderer is awake by the next tick. No-op for non-Chromium apps and after first success.
+        if let frontmost = NSWorkspace.shared.frontmostApplication {
+            chromiumAccessibilityEnabler.primeIfNeeded(application: frontmost)
+        }
+
+        let focusedElement: AXUIElement
+        var preresolvedApplication: NSRunningApplication?
+        let systemFocused = AXHelper.focusedElement()
+        if let codex = resolveCodexFocusedField(systemFocused: systemFocused) {
+            focusedElement = codex.element
+            preresolvedApplication = codex.application
+        } else if let systemFocused {
+            let resolved = resolvingSystemUIShadow(systemFocused)
+            focusedElement = resolved.element
+            preresolvedApplication = resolved.application
+            // System focus works here, so we are not in the OOPIF fallback mode; drop any stale
+            // hit-test element so it can never shadow a real focus change.
+            chromiumHitTestCache = nil
+        } else if let fallback = resolveChromiumFocusFallback() {
+            focusedElement = fallback.element
+            preresolvedApplication = fallback.application
+        } else {
+            let frontmost = NSWorkspace.shared.frontmostApplication
+            return inactiveCapture(
+                applicationName: frontmost?.localizedName ?? "No active application",
+                bundleIdentifier: frontmost?.bundleIdentifier,
+                capability: .unsupported("No focused Accessibility element.")
+            )
+        }
+
+        // Identity must come from the app that owns the focused element, not from
+        // `frontmostApplication`. Accessory apps with non-activating panels (Raycast, Spotlight,
+        // Alfred) leave the previous app frontmost while owning the focused field, so trusting
+        // frontmost there would attribute typing to the wrong app and defeat per-app disabling.
+        // For a hit-test fallback we trust the frontmost browser (`preresolvedApplication`): the
+        // element's own pid can be a renderer subprocess rather than the browser the user sees.
+        guard let application = preresolvedApplication
+            ?? AXHelper.owningApplication(of: focusedElement)
+            ?? NSWorkspace.shared.frontmostApplication else {
+            return inactiveCapture(
+                applicationName: "No active application",
+                bundleIdentifier: nil,
+                capability: .unsupported("No active application.")
+            )
+        }
+
+        // Ghostype never completes inside its own UI, with one sanctioned exception: the Context pane's
+        // live-preview field, tagged with a known AX identifier so the user can exercise the real
+        // pipeline against their settings. Every other element in Ghostype's own windows (search field,
+        // Extended Context editor, menus) stays blocked, so this cannot leak completions into Settings.
+        // The identifier AX read is an autoclosure, so it runs only when Ghostype itself is focused.
+        if !SelfCaptureGate.allowsCapture(
+            focusedBundleIdentifier: application.bundleIdentifier,
+            ignoredBundleIdentifier: ignoredBundleIdentifier,
+            focusedElementIdentifier: AXHelper.accessibilityIdentifier(of: focusedElement),
+            sanctionedElementIdentifier: selfCaptureAllowedElementIdentifier
+        ) {
+            return inactiveCapture(
+                applicationName: application.localizedName ?? "Ghostype",
+                bundleIdentifier: application.bundleIdentifier,
+                capability: .blocked("Ghostype is focused.")
+            )
+        }
+
+        // Bail before any AX deep-walk when Ghostype is disabled for the focused app. Stops
+        // `FocusSnapshotResolver.resolveSnapshot` from enumerating attributes on transient popover
+        // windows (Calendar's event-detail popover dismisses itself when its AX tree is read out
+        // from underneath it — #476). The cheap `AXHelper.focusedElement()` query above is fine to
+        // run; only the candidate-elements walk hits the popover.
+        if isCaptureSuppressedForBundle(application.bundleIdentifier) {
+            noteCaptureSuppressed(for: application)
+            return inactiveCapture(
+                applicationName: application.localizedName ?? "?",
+                bundleIdentifier: application.bundleIdentifier,
+                capability: .blocked("Ghostype is disabled for this app.")
+            )
+        }
+        noteCaptureResumedIfNeeded()
+
+        let resolveStart = ContinuousClock.now
+        let firstPassSnapshot = snapshotResolver.resolveSnapshot(
+            focusedElement: focusedElement,
+            application: application,
+            focusChangeSequence: focusChangeSequence
+        )
+        logResolveTiming(
+            since: resolveStart,
+            application: application,
+            snapshot: firstPassSnapshot
+        )
+
+        guard let context = firstPassSnapshot.context else {
+            return FocusCaptureResult(
+                snapshot: firstPassSnapshot,
+                didChangeFocusedInput: clearFocusedInputSignatureIfNeeded()
+            )
+        }
+
+        let nextSignature = FocusedInputPollingSignature(context: context)
+        if let lastFocusedInputSignature,
+           let continued = nextSignature.continuation(of: lastFocusedInputSignature) {
+            // Same field, possibly resized in place. Remember its latest frame so later growth is
+            // compared with the current edges, plus the placeholder it last showed (hidden while
+            // the field has text), without opening a new writing session.
+            self.lastFocusedInputSignature = continued
+            return FocusCaptureResult(snapshot: firstPassSnapshot, didChangeFocusedInput: false)
+        }
+
+        logNewFocusSession(next: nextSignature, previous: lastFocusedInputSignature, application: application)
+        lastFocusedInputSignature = nextSignature
+        focusChangeSequence += 1
+
+        let finalSnapshot = snapshotResolver.resolveSnapshot(
+            focusedElement: focusedElement,
+            application: application,
+            focusChangeSequence: focusChangeSequence
+        )
+        return FocusCaptureResult(snapshot: finalSnapshot, didChangeFocusedInput: true)
+    }
+
+    /// Final link in the focus-resolution chain for Chromium-family apps: when both the system-wide
+    /// and app-scoped focused-element queries return nil (the OOPIF case, e.g. Gmail compose),
+    /// hit-test at the cursor and climb to the nearest editable container. Runs only for
+    /// Chromium/Electron and only after the cheaper queries fail, so the native and normal-Chrome
+    /// paths never reach here. The resolved element is cached and re-validated each tick via
+    /// AXFocused to avoid re-hit-testing on every poll while the field stays focused.
+    private func resolveChromiumFocusFallback() -> (element: AXUIElement, application: NSRunningApplication)? {
+        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+            BrowserAppDetector.needsWebAccessibilityPriming(
+                bundleIdentifier: frontmost.bundleIdentifier)
+        else {
+            chromiumHitTestCache = nil
+            return nil
+        }
+        let pid = frontmost.processIdentifier
+
+        // Reuse a still-focused cached hit-test element instead of re-hit-testing every tick.
+        if let cache = chromiumHitTestCache, cache.pid == pid, AXHelper.isFocused(cache.element) {
+            logChromeFocusProbe(source: "cache", application: frontmost)
+            return (cache.element, frontmost)
+        }
+        chromiumHitTestCache = nil
+
+        // App-scoped focused element: covers some web inputs the system-wide query misses.
+        if let appFocused = AXHelper.focusedElement(forApplicationPID: pid) {
+            logChromeFocusProbe(source: "app-scoped", application: frontmost)
+            return (appFocused, frontmost)
+        }
+
+        // Cursor hit-test: the only query that crosses the OOPIF boundary.
+        if let hit = AXHelper.element(atCocoaPoint: NSEvent.mouseLocation) {
+            let editable = AXHelper.nearestEditable(from: hit)
+            chromiumHitTestCache = (editable, pid)
+            logChromeFocusProbe(source: "hit-test", application: frontmost)
+            return (editable, frontmost)
+        }
+
+        return nil
+    }
+
+    /// Search only Codex's active window, accepting an explicitly focused editable node.
+    /// This repairs its native-shell/web-content boundary without broadening browser heuristics
+    /// or choosing an unfocused composer. The normal resolver still checks security, selection,
+    /// geometry and stale-result identity before any generation or insertion can happen.
+    private func resolveCodexFocusedField(systemFocused: AXUIElement?)
+        -> (element: AXUIElement, application: NSRunningApplication)? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let bundleIdentifier = app.bundleIdentifier?.lowercased(),
+              Self.deepSearchBundleIdentifiers.contains(bundleIdentifier),
+              !isCaptureSuppressedForBundle(app.bundleIdentifier),
+              systemFocused == nil || AXHelper.owningApplication(of: systemFocused!)?.processIdentifier == app.processIdentifier
+        else {
+            codexSearchWindow = nil
+            codexSearchStack = []
+            codexFocusedField = nil
+            codexSearchRetryAt = .distantPast
+            return nil
+        }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        var rawWindow: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &rawWindow) == .success,
+              let rawWindow, CFGetTypeID(rawWindow) == AXUIElementGetTypeID() else { return nil }
+        // Type checked above; AX copy ownership is managed by Swift's CF bridging.
+        let window = unsafeBitCast(rawWindow, to: AXUIElement.self)
+        if codexSearchWindow == nil || !CFEqual(codexSearchWindow!, window) {
+            codexSearchWindow = window
+            codexFocusedField = nil
+            codexSearchStack = []
+            codexSearchRetryAt = .distantPast
+        }
+        if let field = codexFocusedField, AXHelper.isFocused(field) { return (field, app) }
+        if codexFocusedField != nil {
+            codexSearchRetryAt = .distantPast
+            codexSearchStack = []
+        }
+        codexFocusedField = nil
+        if codexSearchStack.isEmpty {
+            guard Date() >= codexSearchRetryAt else { return nil }
+            codexSearchStack = [(window, 0)]
+            codexSearchVisits = 0
+        }
+        return searchCodexFocusedDescendants(application: app)
+    }
+
+    /// Advances the bounded AX walk, retaining its stack for the next poll when time runs out.
+    /// Window/session invalidation remains the caller's responsibility.
+    private func searchCodexFocusedDescendants(application app: NSRunningApplication)
+        -> (element: AXUIElement, application: NSRunningApplication)? {
+        let deadline = Date().addingTimeInterval(0.015)
+        while !codexSearchStack.isEmpty, codexSearchVisits < 2000, Date() < deadline {
+            let (node, depth) = codexSearchStack.removeLast()
+            codexSearchVisits += 1
+            let role = AXHelper.stringValue(for: kAXRoleAttribute as CFString, on: node) ?? ""
+            if AXHelper.isKnownEditableRole(role), AXHelper.isFocused(node) {
+                codexFocusedField = node
+                codexSearchStack = []
+                logChromeFocusProbe(source: "codex-focused-descendant", application: app)
+                return (node, app)
+            }
+            if depth < 40 {
+                codexSearchStack.append(contentsOf: AXHelper.childElements(of: node).map { ($0, depth + 1) })
+            }
+        }
+        if codexSearchStack.isEmpty || codexSearchVisits >= 2000 {
+            codexSearchStack = []
+            codexSearchRetryAt = Date().addingTimeInterval(1)
+        }
+        return nil
+    }
+
+    /// Emits one `[Focus] CHROME-FOCUS-PROBE` line per focus-resolution change (deduplicated by
+    /// app + source) so the diagnostic shows which query resolved focus without spamming the log.
+    private func logChromeFocusProbe(source: String, application: NSRunningApplication) {
+        guard GhostypeDebugOptions.isEnabled else { return }
+        let signature = "\(application.processIdentifier):\(source)"
+        guard signature != lastChromeProbeSignature else { return }
+        lastChromeProbeSignature = signature
+        GhostypeLogger.focus.debug(
+            "CHROME-FOCUS-PROBE resolved via \(source) for \(application.localizedName ?? "?")")
+    }
+
+    /// Logs how long a single `resolveSnapshot` took on the main thread, with the caret source and
+    /// cache hit/miss tally. Gated behind `-ghostype-debug`. This is the signal that distinguishes
+    /// "keystrokes lag because the synchronous AX resolve is expensive" from other causes — a dump
+    /// with consistently high `resolveMs` in a browser confirms the main-thread walk is the stall.
+    private func logResolveTiming(
+        since start: ContinuousClock.Instant,
+        application: NSRunningApplication,
+        snapshot: FocusSnapshot
+    ) {
+        guard GhostypeDebugOptions.isEnabled else {
+            return
+        }
+        let millis = Double((ContinuousClock.now - start).components.attoseconds) / 1e15
+        let source = snapshot.context?.caretSource ?? snapshot.capability.shortLabel
+        let stats = "no-cache"
+        let line = "Resolve timing: app=\(application.localizedName ?? "?") "
+            + "resolveMs=\(String(format: "%.1f", millis)) caret=\(source) cache=[\(stats)]"
+        GhostypeLogger.focus.debug("\(line)")
+    }
+
+    /// Emits one log line per suppression transition. The gate is consulted on every poll tick, so
+    /// without dedupe this would write ~12-20 lines/second for as long as the user stays in the
+    /// disabled app.
+    private func noteCaptureSuppressed(for application: NSRunningApplication) {
+        let bundleIdentifier = application.bundleIdentifier
+        guard lastSuppressedBundleIdentifier != bundleIdentifier else {
+            return
+        }
+        lastSuppressedBundleIdentifier = bundleIdentifier
+        let name = application.localizedName ?? "?"
+        let id = bundleIdentifier ?? "no bundle id"
+        GhostypeLogger.focus.info("Focus capture suppressed for \(name) (\(id))")
+    }
+
+    private func noteCaptureResumedIfNeeded() {
+        guard lastSuppressedBundleIdentifier != nil else {
+            return
+        }
+        lastSuppressedBundleIdentifier = nil
+        GhostypeLogger.focus.info("Focus capture resumed")
+    }
+
+    private func inactiveCapture(
+        applicationName: String,
+        bundleIdentifier: String?,
+        capability: FocusCapability
+    ) -> FocusCaptureResult {
+        FocusCaptureResult(
+            snapshot: FocusSnapshot(
+                applicationName: applicationName,
+                bundleIdentifier: bundleIdentifier,
+                capability: capability,
+                context: nil
+            ),
+            didChangeFocusedInput: clearFocusedInputSignatureIfNeeded()
+        )
+    }
+
+    /// Clears the last field signature when polling no longer finds a usable focused input.
+    ///
+    /// This matters for a later return to the same AX element. Leaving and re-entering a field is a
+    /// new focus session for visual context even if the host app reuses the same AX object.
+    private func clearFocusedInputSignatureIfNeeded() -> Bool {
+        guard lastFocusedInputSignature != nil else {
+            return false
+        }
+
+        lastFocusedInputSignature = nil
+        focusChangeSequence += 1
+        return true
+    }
+}
+
+private struct FocusCaptureResult {
+    let snapshot: FocusSnapshot
+    let didChangeFocusedInput: Bool
+}

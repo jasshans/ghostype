@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="Download Ghostype, grant the needed macOS permissions, make a first suggestion, and check for updates.">
+  <title>Get started with Ghostype</title>
+  <link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="wordmark" href="./" aria-label="Ghostype home"><span class="mark" aria-hidden="true">G</span> Ghostype</a>
+    <nav aria-label="Main navigation">
+      <a href="how-it-works.html">How it works</a>
+      <a aria-current="page" href="get-started.html">Tutorials</a>
+      <a data-repo-path="releases" href="https://github.com/jasshans/ghostype/releases">Releases</a>
+    </nav>
+  </header>
+
+  <main class="page-width article-page">
+    <p class="eyebrow">Setup and updates</p>
+    <h1>Get started in a few steps</h1>
+    <p class="article-lead">Install Ghostype, allow it to work with text fields, then try a short sentence in an app you use every day.</p>
+
+    <div class="steps-list">
+      <section class="step-card">
+        <span class="step-index">1</span>
+        <div><h2>Download and open</h2><p>Download the latest Ghostype release, move Ghostype to Applications, and open it. If macOS asks you to confirm an app downloaded from the internet, follow the prompt shown by your Mac.</p><p><a class="text-link" data-repo-path="releases/download/stable/Ghostype.zip" href="https://github.com/jasshans/ghostype/releases/download/stable/Ghostype.zip">Download Ghostype <span aria-hidden="true">↓</span></a></p></div>
+      </section>
+      <section class="step-card">
+        <span class="step-index">2</span>
+        <div><h2>Allow keyboard and text access</h2><p>Open System Settings → Privacy &amp; Security. Allow Ghostype under Accessibility and Input Monitoring, then quit and reopen Ghostype if macOS asks you to. Screen Recording is optional; suggestions still work without it.</p><p>Grant permission to the same Ghostype copy you keep in Applications. A second copy can appear as a separate entry in System Settings.</p></div>
+      </section>
+      <section class="step-card">
+        <span class="step-index">3</span>
+        <div><h2>Choose an engine</h2><p>Open Ghostype Settings and select an engine. Apple Intelligence is available on supported Macs and macOS versions. For local models, choose Open Source and download one from the model list. An OpenAI-compatible endpoint is optional.</p></div>
+      </section>
+      <section class="step-card">
+        <span class="step-index">4</span>
+        <div><h2>Try a suggestion</h2><p>Click a normal text field and type a few words, then pause briefly. Ghost text appears when a continuation is ready. Press Tab to accept the next word or keep typing to ignore the suggestion.</p><p>If Tab reaches the app instead, check that Input Monitoring is enabled for the running Ghostype copy and that no other shortcut tool is taking the same key.</p></div>
+      </section>
+      <section class="step-card">
+        <span class="step-index">5</span>
+        <div><h2>Check for updates</h2><p>Ghostype checks for updates automatically. To check now, use <strong>Check for Updates</strong> from the Ghostype menu or Settings → About. Keep using the installed app; the updater replaces it in place.</p></div>
+      </section>
+    </div>
+
+    <aside class="note-card">
+      <h2>Make it yours</h2>
+      <p>Settings lets you choose the accept key, control when suggestions appear, select apps, and enable or disable optional context. Start with the defaults and change one setting at a time.</p>
+      <a class="text-link" href="how-it-works.html">Read how Ghostype works <span aria-hidden="true">→</span></a>
+    </aside>
+  </main>
+
+  <footer class="site-footer page-width">
+    <a class="wordmark" href="./"><span class="mark" aria-hidden="true">G</span> Ghostype</a>
+    <p>Keep it simple!</p>
+    <div class="footer-links"><a href="./">Home</a><a href="how-it-works.html">How it works</a><a data-repo-path="releases" href="https://github.com/jasshans/ghostype/releases">Releases</a></div>
+  </footer>
+  <script>
+    (() => {
+      const owner = window.location.hostname.split(".")[0];
+      const firstPathSegment = window.location.pathname.split("/").filter(Boolean)[0];
+      const repository = firstPathSegment || "ghostype";
+      document.querySelectorAll("[data-repo-path]").forEach((link) => {
+        const path = link.dataset.repoPath;
+        link.href = `https://github.com/${owner}/${repository}${path ? `/${path}` : ""}`;
+      });
+    })();
+  </script>
+</body>
+</html>

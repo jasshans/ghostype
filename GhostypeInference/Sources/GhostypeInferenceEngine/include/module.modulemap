@@ -1,0 +1,5 @@
+module GhostypeInference {
+    header "GhostypeInferenceEngine.h"
+    requires cplusplus
+    export *
+}

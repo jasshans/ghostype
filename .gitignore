@@ -1,0 +1,53 @@
+# Xcode
+# Finder/iCloud numbered copies are not generated build inputs. Keep the Ghostype project.
+*.xcuserstate
+xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Local signing (per-developer Apple team id; written by scripts/dev-setup.sh)
+Signing.local.xcconfig
+
+# Swift Package Manager
+.build/
+.swiftpm/
+**/xcshareddata/swiftpm/Package.resolved
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Python virtual environments
+.venv/
+.venv-*/
+venv/
+__pycache__/
+*.py[cod]
+
+# Personal notes
+launch.txt
+posts.txt
+.writing/
+
+# Claude Code
+.claude/worktrees/
+.claude/scheduled_tasks.lock
+
+# Large model files — keep out of git
+*.gguf
+*.bin
+.rocketride/
+
+.agents
+.internal
+
+# Never commit signing material or environment secrets.
+*.p12
+*.p8
+*.keychain-db
