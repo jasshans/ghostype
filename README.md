@@ -60,3 +60,9 @@ Ghostype is a macOS app built with Swift and Xcode. For contributor setup and te
 ## License
 
 Ghostype is distributed under the [GNU Affero General Public License v3.0](LICENSE). Third-party components and model weights may have separate terms; see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) and each model's source for their notices and license terms.
+
+## Support Ghostype
+
+Ghostype is free and open source. If it saves you time, you can support development with a donation of any amount:
+
+[![Donate via PayPal](https://img.shields.io/badge/Donate-PayPal-blue.svg)](https://www.paypal.me/jasshans1)
