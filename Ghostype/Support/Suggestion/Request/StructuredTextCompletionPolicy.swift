@@ -276,7 +276,9 @@ nonisolated enum StructuredTextCompletionPolicy {
         let headings = lines.dropLast().compactMap(parseHeading)
         guard let last = headings.last else { return nil }
 
-        let style = last.terminator
+        // Nested headings in dot style are written bare ("2.1 Title"), so the style
+        // is the document's, taken from the most recent heading that carries one.
+        let style = headings.last(where: { !$0.terminator.isEmpty })?.terminator ?? ""
         let expected = expectedNextNumbers(after: last, headings: headings)
             .map { render($0, terminator: style) }
         guard let match = expected.first(where: { $0.hasPrefix(typed) && $0.count > typed.count }) else {
@@ -287,7 +289,10 @@ nonisolated enum StructuredTextCompletionPolicy {
         // number and just lacks its dot). Predicting the number itself needs the
         // sequence two headings establish.
         let typedNumber = typed.filter { $0.isNumber || $0 == "." }
-        let matchNumber = match.filter { $0.isNumber || $0 == "." }
+        // Compare numbers, not renderings: in dot style the match's trailing dot is
+        // the terminator, so it comes off before the digit/dot filter runs.
+        let matchNumber = (style.isEmpty ? match : String(match.dropLast(style.count)))
+            .filter { $0.isNumber || $0 == "." }
         guard headings.count >= 2 || typedNumber == matchNumber else { return nil }
         return Completion(kind: .sectionNumber, text: String(match.dropFirst(typed.count)))
     }
