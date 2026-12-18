@@ -76,8 +76,8 @@ final class SynonymController {
     }
 
     func start() {
-        // The shared preview panel accepts on click for macros; a synonym needs a number, so a click
-        // on the list (like one outside it) just dismisses.
+        // This controller has its own preview-panel instance (macros have theirs); a synonym
+        // needs a number, so a click on the list (like one outside it) just dismisses.
         panel.onClick = { [weak self] in self?.dismiss() }
         panel.onClickOutside = { [weak self] in self?.dismiss() }
         focusModel.snapshotPublisher
@@ -112,8 +112,16 @@ final class SynonymController {
             let result = try? await engine.generateSuggestion(for: request)
             // Stale-result guard: the selection may have changed while the engine worked. Cancellation
             // covers most of that, but an engine that ignores it still must not show an old list.
+            // Present at the caret as it is now, not as it was when the selection was first
+            // seen: the settle pause plus generation is long enough for the window to move or
+            // the field to scroll, and the list must anchor to the word it would replace.
             guard !Task.isCancelled, let self, self.target == next, let result else { return }
-            self.present(SelectedWordSynonyms.parse(result.text, original: next.word), at: field.caretRect)
+            let snapshot = self.focusModel.snapshot
+            guard SelectedWordSynonyms.isStillSelected(
+                word: next.word, selection: next.selection,
+                focusChangeSequence: next.focusChangeSequence, in: snapshot
+            ), let caretRect = snapshot.context?.caretRect else { return }
+            self.present(SelectedWordSynonyms.parse(result.text, original: next.word), at: caretRect)
         }
     }
 
@@ -163,6 +171,14 @@ final class SynonymController {
             return true
         }
 
+        // A bare digit with no matching choice (the list shows three, the user pressed 9) was
+        // aimed at the list, so swallow it and keep the list up for a valid pick or Esc.
+        // Passing it through would type it over the selection and destroy the word.
+        if SelectedWordSynonyms.isBareDigit(characters: event.characters, modifiers: modifiers) {
+            pendingDecision = PendingDecision(keyCode: event.keyCode, consume: true)
+            return true
+        }
+
         // Esc is swallowed: it was aimed at the list, and the host might otherwise close a sheet.
         // Every other key dismisses and reaches the app untouched (typing replaces the selection as
         // usual, arrows move the caret, Cmd-C copies).
@@ -191,8 +207,12 @@ final class SynonymController {
         DispatchQueue.main.async { [weak self] in
             guard let self, let expected else { return }
             let snapshot = self.focusModel.snapshot
-            guard SelectedWordSynonyms.selectedWord(in: snapshot) == expected.word,
-                  snapshot.context?.focusChangeSequence == expected.focusChangeSequence else {
+            // Word, range and focus event must all still match: the same word re-selected at
+            // a different place in the field is not the target the user picked a synonym for.
+            guard SelectedWordSynonyms.isStillSelected(
+                word: expected.word, selection: expected.selection,
+                focusChangeSequence: expected.focusChangeSequence, in: snapshot
+            ) else {
                 GhostypeLogger.suggestion.debug("synonym commit skipped: selection moved before the replace")
                 return
             }

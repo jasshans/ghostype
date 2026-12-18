@@ -26,6 +26,12 @@ enum MemoryPhraseExtractor {
     /// collapsed whitespace and edge punctuation trimmed, so "Hello," and "hello" accumulate as one
     /// phrase. Deduplicated within the event. Order is deterministic: all unigrams, then bigrams,
     /// then trigrams.
+    ///
+    /// When an event offers more candidates than the per-event cap, the cap is shared across
+    /// phrase lengths and spread across the whole text (see `cappedSelection`). Filling the cap
+    /// in emission order instead would spend it entirely on unigrams for any long typed chunk,
+    /// so the multiword phrases — the most specific, most reusable wording — would never be
+    /// learned from exactly the long-form writing that contains them.
     static func phrases(from text: String) -> [String] {
         let words = text
             .lowercased()
@@ -35,21 +41,59 @@ enum MemoryPhraseExtractor {
         guard !words.isEmpty else { return [] }
 
         var seen = Set<String>()
-        var phrases: [String] = []
-        phrases.reserveCapacity(min(maxPhrasesPerEvent, words.count * maxWordsPerPhrase))
+        var groups: [[String]] = []
         for length in 1...maxWordsPerPhrase {
-            guard words.count >= length else { break }
-            for start in 0...(words.count - length) {
-                let phrase = words[start..<(start + length)].joined(separator: " ")
-                guard phrase.count <= maxPhraseCharacters else { continue }
-                if length == 1, !isSignalWord(phrase) { continue }
-                if seen.insert(phrase).inserted {
-                    phrases.append(phrase)
-                    if phrases.count >= maxPhrasesPerEvent { return phrases }
+            var group: [String] = []
+            if words.count >= length {
+                for start in 0...(words.count - length) {
+                    let phrase = words[start..<(start + length)].joined(separator: " ")
+                    guard phrase.count <= maxPhraseCharacters else { continue }
+                    if length == 1, !isSignalWord(phrase) { continue }
+                    if seen.insert(phrase).inserted {
+                        group.append(phrase)
+                    }
+                }
+            }
+            groups.append(group)
+        }
+        return cappedSelection(from: groups)
+    }
+
+    /// Applies `maxPhrasesPerEvent` without starving any phrase length or the tail of the text.
+    ///
+    /// Each length first gets an equal share of the cap, picked evenly across its candidates so
+    /// a long chunk teaches wording from its end as well as its start. Slots a short group
+    /// cannot use are then filled from the leftovers, longest phrases first, because a trigram
+    /// carries more of the writer's voice than another common unigram. Texts under the cap are
+    /// returned untouched, in the historical unigram/bigram/trigram order.
+    private static func cappedSelection(from groups: [[String]]) -> [String] {
+        let total = groups.reduce(0) { $0 + $1.count }
+        guard total > maxPhrasesPerEvent else { return groups.flatMap { $0 } }
+
+        let share = maxPhrasesPerEvent / maxWordsPerPhrase
+        var pickedIndices: [Set<Int>] = groups.map { group in
+            Set(evenlySpacedIndices(count: group.count, picks: min(share, group.count)))
+        }
+        var remaining = maxPhrasesPerEvent - pickedIndices.reduce(0) { $0 + $1.count }
+        // Fill unused slots longest-first; index order keeps the fill deterministic.
+        for groupIndex in groups.indices.reversed() where remaining > 0 {
+            for candidateIndex in groups[groupIndex].indices where remaining > 0 {
+                if pickedIndices[groupIndex].insert(candidateIndex).inserted {
+                    remaining -= 1
                 }
             }
         }
-        return phrases
+        return groups.indices.flatMap { groupIndex in
+            pickedIndices[groupIndex].sorted().map { groups[groupIndex][$0] }
+        }
+    }
+
+    /// `picks` indices spread evenly over `0..<count`, centered in their slots so the last
+    /// pick reaches toward the tail instead of stopping a full stride short of it.
+    private static func evenlySpacedIndices(count: Int, picks: Int) -> [Int] {
+        guard picks > 0, count > 0 else { return [] }
+        guard picks < count else { return Array(0..<count) }
+        return (0..<picks).map { ((2 * $0 + 1) * count) / (2 * picks) }
     }
 
     /// Ranks a phrase: evidence for minus evidence against, decayed by recency with a ~30-day

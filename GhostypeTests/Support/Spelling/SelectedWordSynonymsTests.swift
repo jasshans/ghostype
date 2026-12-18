@@ -39,6 +39,32 @@ final class SelectedWordSynonymsTests: XCTestCase {
         XCTAssertNil(SelectedWordSynonyms.selectedWord(in: Self.snapshot(selectedText: "very happy")))
     }
 
+    func test_selectionRangeAndSelectedTextMustAgree() {
+        // A range covering more than the reported word would make the replacement delete
+        // text the user never saw on the list, so the snapshot must not trigger at all.
+        let snapshot = Self.snapshot(selectedText: "happy", selectionLength: 12)
+        XCTAssertNil(SelectedWordSynonyms.selectedWord(in: snapshot))
+    }
+
+    func test_isStillSelectedRequiresSameWordRangeAndFocusEvent() {
+        let snapshot = Self.snapshot(selectedText: "happy")
+        let range = NSRange(location: 5, length: 5)
+        XCTAssertTrue(SelectedWordSynonyms.isStillSelected(
+            word: "happy", selection: range, focusChangeSequence: 1, in: snapshot
+        ))
+        // Same word, different place in the field: not the target the list was opened for.
+        XCTAssertFalse(SelectedWordSynonyms.isStillSelected(
+            word: "happy", selection: NSRange(location: 20, length: 5),
+            focusChangeSequence: 1, in: snapshot
+        ))
+        XCTAssertFalse(SelectedWordSynonyms.isStillSelected(
+            word: "happy", selection: range, focusChangeSequence: 2, in: snapshot
+        ))
+        XCTAssertFalse(SelectedWordSynonyms.isStillSelected(
+            word: "brave", selection: range, focusChangeSequence: 1, in: snapshot
+        ))
+    }
+
     // MARK: - Request
 
     func test_requestCarriesOnlyTheFewShotPromptNotTheFieldText() {
@@ -108,6 +134,17 @@ final class SelectedWordSynonymsTests: XCTestCase {
         XCTAssertNil(SelectedWordSynonyms.choiceIndex(characters: "1", modifiers: [.option]))
     }
 
+    func test_bareDigitsIncludeZeroAndOutOfRangeButNotShortcuts() {
+        // Digits with no matching choice are still list keys: the controller swallows them
+        // so they cannot type over the selected word.
+        XCTAssertTrue(SelectedWordSynonyms.isBareDigit(characters: "0", modifiers: []))
+        XCTAssertTrue(SelectedWordSynonyms.isBareDigit(characters: "9", modifiers: []))
+        XCTAssertFalse(SelectedWordSynonyms.isBareDigit(characters: "9", modifiers: [.command]))
+        XCTAssertFalse(SelectedWordSynonyms.isBareDigit(characters: "!", modifiers: [.shift]))
+        XCTAssertFalse(SelectedWordSynonyms.isBareDigit(characters: "a", modifiers: []))
+        XCTAssertFalse(SelectedWordSynonyms.isBareDigit(characters: "", modifiers: []))
+    }
+
     func test_listLabelNumbersEachChoice() {
         XCTAssertEqual(SelectedWordSynonyms.listLabel(["glad", "merry"]), "1 glad   2 merry")
     }
@@ -117,7 +154,8 @@ final class SelectedWordSynonymsTests: XCTestCase {
     static func snapshot(
         selectedText: String,
         capability: FocusCapability = .blocked(FocusCapability.textSelectedReason),
-        isSecure: Bool = false
+        isSecure: Bool = false,
+        selectionLength: Int? = nil
     ) -> FocusSnapshot {
         let preceding = "I am "
         let base = GhostypeTestFixtures.focusedInputSnapshot(precedingText: preceding, isSecure: isSecure)
@@ -135,7 +173,10 @@ final class SelectedWordSynonymsTests: XCTestCase {
             observedCharWidth: nil,
             precedingText: preceding,
             trailingText: " today",
-            selection: NSRange(location: (preceding as NSString).length, length: (selectedText as NSString).length),
+            selection: NSRange(
+                location: (preceding as NSString).length,
+                length: selectionLength ?? (selectedText as NSString).length
+            ),
             selectedText: selectedText,
             isSecure: isSecure,
             focusChangeSequence: 1
