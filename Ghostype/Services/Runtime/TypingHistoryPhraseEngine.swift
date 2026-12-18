@@ -39,6 +39,38 @@ final class TypingHistoryPhraseEngine: SuggestionGenerating {
         onPartial: (@MainActor (SuggestionResult) -> Void)?
     ) async throws -> SuggestionResult {
         let started = ProcessInfo.processInfo.systemUptime
+        // Structured-text path: a URL, email, filename, or section number in progress
+        // completes deterministically from the user's own evidence, before the n-gram
+        // layer (which tokenizes punctuation away and cannot see these tokens) and
+        // before the model (which would invent the rest of a domain). Evidence is only
+        // what the request already carries under the existing local-only rules:
+        // history examples and learned vocabulary are empty for the endpoint engine,
+        // so nothing new is collected and nothing leaves this Mac. The current-word
+        // length bound is deliberately not applied: this completes the one token
+        // being typed, which is what that setting exists to limit prose to.
+        if let structured = StructuredTextCompletionPolicy.completion(for: .init(
+            precedingText: request.context.precedingText,
+            trailingText: request.context.trailingText,
+            evidence: request.historyExamples + request.learnedVocabulary
+                + [request.visualContextSummary].compactMap { $0 },
+            isSecure: request.context.isSecure
+        )) {
+            GhostypeLogger.suggestion.debug(
+                "Answered from structured text",
+                metadata: [
+                    "request_id": .string(request.requestID),
+                    "engine": .string("structured"),
+                    "kind": .string(String(describing: structured.kind))
+                ]
+            )
+            return SuggestionResult(
+                generation: request.generation,
+                rawText: structured.text,
+                text: structured.text,
+                latency: ProcessInfo.processInfo.systemUptime - started,
+                spacingIsExact: true
+            )
+        }
         // N-gram fast path: synchronous <1ms chained prediction from the personal
         // n-gram model. Chains whole familiar phrases ("to hearing from you"), which is
         // what makes the stream feel instant like Cotypist — no inference, no waiting.
