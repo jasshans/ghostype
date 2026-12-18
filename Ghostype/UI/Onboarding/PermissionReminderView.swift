@@ -26,46 +26,52 @@ struct PermissionReminderView: View {
     }
 
     var body: some View {
-        VStack(spacing: 26) {
-            OnboardingStepHeader(
-                systemImage: "exclamationmark.shield.fill",
-                tint: .orange,
-                title: "Permissions needed",
-                subtitle: "Ghostype needs these permissions to work.\nGrant them in System Settings, then come back here."
-            )
-            .onboardingReveal(0)
+        // The window is a fixed 540x420 (see WelcomeCoordinator.showPermissionReminder) and the
+        // version-aware grant steps make missing-permission cards taller than that, especially
+        // the five-step macOS 27.3 override flow. Scrolling keeps every step and the dismiss
+        // button reachable instead of clipping the bottom card.
+        ScrollView {
+            VStack(spacing: 26) {
+                OnboardingStepHeader(
+                    systemImage: "exclamationmark.shield.fill",
+                    tint: .orange,
+                    title: "Permissions needed",
+                    subtitle: "Ghostype needs these permissions to work.\nGrant them in System Settings, then come back here."
+                )
+                .onboardingReveal(0)
 
-            VStack(spacing: 10) {
-                ForEach(Array(requiredPermissions.enumerated()), id: \.element) { index, permission in
-                    ReminderPermissionCard(
-                        permission: permission,
-                        granted: permissionManager.isGranted(permission),
-                        permissionGuidanceController: permissionGuidanceController
-                    )
-                    .onboardingReveal(1 + index)
+                VStack(spacing: 10) {
+                    ForEach(Array(requiredPermissions.enumerated()), id: \.element) { index, permission in
+                        ReminderPermissionCard(
+                            permission: permission,
+                            granted: permissionManager.isGranted(permission),
+                            permissionGuidanceController: permissionGuidanceController
+                        )
+                        .onboardingReveal(1 + index)
+                    }
+
+                    // Optional enhancements (Screen Recording) render after the required cards, tagged
+                    // so they read as a discoverable extra rather than a blocker. The "I'll do this
+                    // later" / "Done" button is gated on required permissions only, so these never hold
+                    // it up.
+                    ForEach(Array(optionalPermissions.enumerated()), id: \.element) { index, permission in
+                        ReminderPermissionCard(
+                            permission: permission,
+                            granted: permissionManager.isGranted(permission),
+                            isOptional: true,
+                            permissionGuidanceController: permissionGuidanceController
+                        )
+                        .onboardingReveal(1 + requiredPermissions.count + index)
+                    }
                 }
 
-                // Optional enhancements (Screen Recording) render after the required cards, tagged
-                // so they read as a discoverable extra rather than a blocker. The "I'll do this
-                // later" / "Done" button is gated on required permissions only, so these never hold
-                // it up.
-                ForEach(Array(optionalPermissions.enumerated()), id: \.element) { index, permission in
-                    ReminderPermissionCard(
-                        permission: permission,
-                        granted: permissionManager.isGranted(permission),
-                        isOptional: true,
-                        permissionGuidanceController: permissionGuidanceController
-                    )
-                    .onboardingReveal(1 + requiredPermissions.count + index)
+                WelcomeButton(title: permissionManager.requiredPermissionsGranted ? "Done" : "I'll do this later") {
+                    onDismiss()
                 }
+                .onboardingReveal(1 + requiredPermissions.count + optionalPermissions.count)
             }
-
-            WelcomeButton(title: permissionManager.requiredPermissionsGranted ? "Done" : "I'll do this later") {
-                onDismiss()
-            }
-            .onboardingReveal(1 + requiredPermissions.count + optionalPermissions.count)
+            .padding(36)
         }
-        .padding(36)
         .frame(width: 540)
         .background(OnboardingBackdrop())
     }
@@ -112,6 +118,20 @@ private struct ReminderPermissionCard: View {
                 Text(permission.onboardingSubtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+
+                // Same version-aware steps as onboarding, shown only while missing. This window
+                // is exactly where a user lands after an update dropped their grants, which on
+                // macOS 27.3 means re-granting through "System & App Protection Override"
+                // rather than the Accessibility list they used before.
+                if !granted {
+                    PermissionGrantStepsView(
+                        guide: permission.grantGuide(
+                            macOSVersion: .current,
+                            appName: permissionGuidanceController.hostAppDisplayName
+                        )
+                    )
+                    .padding(.top, 6)
+                }
             }
 
             Spacer(minLength: 0)
