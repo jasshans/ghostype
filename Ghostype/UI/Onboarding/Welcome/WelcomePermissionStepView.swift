@@ -137,6 +137,21 @@ private struct PermissionCard: View {
                 Text(permission.onboardingSubtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
+
+                // Steps render only while the permission is missing, so a granted card collapses
+                // back to its one-line form and an established install sees no new nagging. The
+                // guide is version-aware: on macOS 27.3 the Accessibility capability lives in
+                // "System & App Protection Override" behind a scope choice, and a card that only
+                // said "Accessibility" would send the user to a list that cannot grant it.
+                if !granted {
+                    PermissionGrantStepsView(
+                        guide: permission.grantGuide(
+                            macOSVersion: .current,
+                            appName: permissionGuidanceController.hostAppDisplayName
+                        )
+                    )
+                    .padding(.top, 6)
+                }
             }
 
             Spacer(minLength: 0)
@@ -181,5 +196,47 @@ struct PermissionDoneBadge: View {
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
         }
         .foregroundStyle(.green)
+    }
+}
+
+/// Numbered grant steps from a `PermissionGrantGuide`, shared by the onboarding cards, the
+/// permission reminder, and the Settings pane so every surface walks the user through the same
+/// flow. The guide itself is pure model data (see PermissionModels); this view only lays it out.
+/// The warning, when present, renders last in orange: it names the wrong turn (on macOS 27.3,
+/// the assistive-technology-only Accessibility list) after the right path has been described.
+struct PermissionGrantStepsView: View {
+    let guide: PermissionGrantGuide
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(index + 1).")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 14, alignment: .trailing)
+
+                    Text(step)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let warning = guide.warning {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
+                        .frame(width: 14, alignment: .trailing)
+
+                    Text(warning)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 2)
+            }
+        }
     }
 }
