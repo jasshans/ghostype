@@ -112,8 +112,9 @@ final class MemoryRecorder: ObservableObject, SuggestionMemoryRecording {
     /// Records text the user produced by typing (from typing-history recordings). This is what
     /// breaks the cold-start trap: the vocabulary learns the user's own wording from day one,
     /// instead of waiting for Tab-accepts that never come while suggestions feel generic.
-    /// Long texts are chunked so the per-event phrase cap doesn't starve the tail of its
-    /// bigrams and trigrams (the extractor emits unigrams first).
+    /// Long texts are chunked so each event stays a local sample of the writing; the extractor
+    /// shares its per-event phrase cap across phrase lengths and across the chunk, so bigrams
+    /// and trigrams from the tail are learned too, not just opening unigrams.
     func recordTyped(_ text: String, bundleIdentifier: String, isSecure: Bool) {
         for chunk in Self.typedChunks(from: text) {
             record(kind: .typed, text: chunk, bundleIdentifier: bundleIdentifier, isSecure: isSecure)
