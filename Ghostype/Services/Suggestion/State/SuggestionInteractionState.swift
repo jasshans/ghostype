@@ -345,7 +345,10 @@ final class SuggestionInteractionState {
     private func clearPublishedTypedInput(in context: FocusedInputContext, session: ActiveSuggestionSession) {
         guard let count = pendingTypedConsumedRange?.upperBound else { return }
         let expectedPrefix = session.baseContext.precedingText + String(session.fullText.prefix(count))
-        if context.precedingText.hasPrefix(expectedPrefix) {
+        // Compared through the reconciler's host-punctuation fold: a smart-quote swap inside the
+        // typed region is publication, not a still-lagging field, and must retire the sentinel.
+        if SuggestionSessionReconciler.hostNormalized(context.precedingText)
+            .hasPrefix(SuggestionSessionReconciler.hostNormalized(expectedPrefix)) {
             pendingTypedConsumedRange = nil
         }
     }
