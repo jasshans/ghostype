@@ -62,6 +62,30 @@ final class TypingHistoryPhraseEngineTests: XCTestCase {
         XCTAssertEqual(history.engines, [.openAICompatible])
     }
 
+    func test_structuredTokenAnswersFromEvidenceWithoutCallingTheModel() async throws {
+        let (engine, base, _) = makeEngine(phrase: nil)
+
+        let result = try await engine.generateSuggestion(for: GhostypeTestFixtures.suggestionRequest(
+            precedingText: "write to andrei@gm",
+            historyExamples: ["andrei@gmail.com", "also andrei@gmail.com"]
+        ))
+
+        XCTAssertEqual(result.text, "ail.com")
+        XCTAssertTrue(result.spacingIsExact)
+        XCTAssertEqual(base.calls, 0)
+    }
+
+    func test_thinStructuredEvidenceFallsThroughToTheModel() async throws {
+        let (engine, base, _) = makeEngine(phrase: nil)
+
+        let result = try await engine.generateSuggestion(for: GhostypeTestFixtures.suggestionRequest(
+            precedingText: "write to andrei@gm"
+        ))
+
+        XCTAssertEqual(result.text, " model")
+        XCTAssertEqual(base.calls, 1)
+    }
+
     func test_ngramAnswerCarriesAlternativeChains() async throws {
         let (engine, base, _) = makeEngine(phrase: nil)
         engine.ngramEngine = PersonalNGramEngine.build(from: [
