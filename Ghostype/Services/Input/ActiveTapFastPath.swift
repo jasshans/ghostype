@@ -63,6 +63,15 @@ nonisolated final class ActiveTapFastPathState: @unchecked Sendable {
     }
 }
 
+/// How a gated main-actor decision ended. `timedOut` is distinct from `answered(false)`: the
+/// decision never ran, so the key passed through unexamined. Callers log that case, because a Tab
+/// declined this way looks exactly like a Tab Ghostype chose not to accept, and without a log line
+/// the two are indistinguishable after the fact.
+nonisolated enum ActiveTapGateOutcome: Equatable, Sendable {
+    case answered(Bool)
+    case timedOut
+}
+
 /// Runs a main-actor decision for a tap callback with a time budget.
 ///
 /// If the main thread does not pick the work up in time, the key passes through unchanged and the
@@ -71,14 +80,15 @@ nonisolated final class ActiveTapFastPathState: @unchecked Sendable {
 nonisolated enum ActiveTapMainActorGate {
     static let mainThreadBudget: TimeInterval = 0.25
 
-    /// Returns the block's answer, or `fallback` when the budget runs out first.
+    /// Returns the block's answer, or `.timedOut` when the budget runs out before the main
+    /// thread starts the block. A block that already started is waited out: its side effects
+    /// (an insertion) must match the key's fate.
     static func run(
         budget: TimeInterval = mainThreadBudget,
-        fallback: Bool,
         _ body: @escaping @MainActor () -> Bool
-    ) -> Bool {
+    ) -> ActiveTapGateOutcome {
         if Thread.isMainThread {
-            return MainActor.assumeIsolated { body() }
+            return .answered(MainActor.assumeIsolated { body() })
         }
         final class Box: @unchecked Sendable {
             let lock = NSLock()
@@ -105,20 +115,20 @@ nonisolated enum ActiveTapMainActorGate {
         if done.wait(timeout: .now() + budget) == .success {
             box.lock.lock()
             defer { box.lock.unlock() }
-            return box.result
+            return .answered(box.result)
         }
         box.lock.lock()
         if !box.started {
             box.abandoned = true
             box.lock.unlock()
-            return fallback
+            return .timedOut
         }
         box.lock.unlock()
         // Already running: its side effects (an insertion) must match the key's fate, so wait it out.
         done.wait()
         box.lock.lock()
         defer { box.lock.unlock() }
-        return box.result
+        return .answered(box.result)
     }
 }
 
