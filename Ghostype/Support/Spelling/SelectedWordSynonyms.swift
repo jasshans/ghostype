@@ -51,10 +51,30 @@ enum SelectedWordSynonyms {
         guard let context = snapshot.context,
               !context.isSecure,
               context.selection.length > 0,
+              // The replacement types over the selection range, so the word we checked must be
+              // exactly the text that range covers. AX is eventually consistent and a host can
+              // publish a range and a selected string from two different moments; if they
+              // disagree, replacing would delete more (or less) than the word on the list.
+              (context.selectedText as NSString).length == context.selection.length,
               isSingleWord(context.selectedText) else {
             return nil
         }
         return context.selectedText
+    }
+
+    /// True when `snapshot` still shows exactly the selection the list was opened for: same
+    /// word, same range, same focus event. The range matters as much as the word — the same
+    /// word selected again elsewhere in the field is a different replacement target, and a
+    /// commit (or a late presentation) aimed at the first must not land on the second.
+    static func isStillSelected(
+        word: String, selection: NSRange, focusChangeSequence: UInt64, in snapshot: FocusSnapshot
+    ) -> Bool {
+        guard let context = snapshot.context,
+              context.selection == selection,
+              context.focusChangeSequence == focusChangeSequence else {
+            return false
+        }
+        return selectedWord(in: snapshot) == word
     }
 
     // MARK: - Request
@@ -174,6 +194,19 @@ enum SelectedWordSynonyms {
             return nil
         }
         return digit - 1
+    }
+
+    /// True for any bare digit keystroke (0–9, no Command/Control/Option), including digits
+    /// beyond the choices on screen. While the list is up, a digit is aimed at the list; one
+    /// with no matching choice must be swallowed rather than passed through, because typing
+    /// into a field with selected text would replace the word with that digit.
+    static func isBareDigit(characters: String, modifiers: ShortcutModifierMask) -> Bool {
+        guard modifiers.isDisjoint(with: [.command, .control, .option]),
+              characters.count == 1,
+              let digit = characters.first?.wholeNumberValue else {
+            return false
+        }
+        return (0...9).contains(digit)
     }
 
     /// Characters that may join letters inside one word: apostrophes and hyphens.
