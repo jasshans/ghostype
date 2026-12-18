@@ -47,6 +47,25 @@ final class SynonymControllerTests: XCTestCase {
         XCTAssertEqual(rig.inserter.calls, [.init(deleteCount: 0, text: "cheerful")])
     }
 
+    func test_digitBeyondTheChoicesIsSwallowedAndKeepsTheList() {
+        let rig = makeRig()
+        rig.selectWord("happy")
+        XCTAssertTrue(rig.waitForList())
+
+        // Three choices are showing; 9 has no match. It must not type over the selection.
+        XCTAssertTrue(rig.coordinator.observe(InlineFeatureKeys.character("9")))
+        XCTAssertEqual(rig.decide(InlineFeatureKeys.characterKeyCode), .consume)
+        XCTAssertTrue(rig.panel.isVisible)
+        drainInlineFeatureMainQueue()
+        XCTAssertTrue(rig.inserter.calls.isEmpty)
+
+        // A valid pick still works afterwards.
+        XCTAssertTrue(rig.coordinator.observe(InlineFeatureKeys.character("1")))
+        XCTAssertEqual(rig.decide(InlineFeatureKeys.characterKeyCode), .consume)
+        drainInlineFeatureMainQueue()
+        XCTAssertEqual(rig.inserter.calls, [.init(deleteCount: 0, text: "glad")])
+    }
+
     func test_digitsAreNeverClaimedWithoutAList() {
         let rig = makeRig()
 

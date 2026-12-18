@@ -45,6 +45,39 @@ final class MemoryPhraseExtractorTests: XCTestCase {
         XCTAssertEqual(phrases.count, MemoryPhraseExtractor.maxPhrasesPerEvent)
     }
 
+    func test_longTextTeachesMultiwordPhrasesFromAcrossTheText() {
+        // A typed chunk this long used to spend the whole cap on unigrams, so no bigram or
+        // trigram was ever learned from long-form writing. The cap is now shared by length
+        // and spread over the text, tail included.
+        let text = (0..<60).map { "word\($0)" }.joined(separator: " ")
+        let phrases = MemoryPhraseExtractor.phrases(from: text)
+
+        XCTAssertEqual(phrases.count, MemoryPhraseExtractor.maxPhrasesPerEvent)
+        let multiword = phrases.filter { $0.contains(" ") }
+        XCTAssertEqual(multiword.count, 16, "eight bigrams and eight trigrams share the cap")
+        XCTAssertTrue(
+            phrases.contains { $0.split(separator: " ").count == 3 },
+            "trigrams must survive the cap"
+        )
+        XCTAssertTrue(
+            phrases.contains { $0.contains("word56") },
+            "picks reach the tail of the chunk, not just its opening"
+        )
+        XCTAssertEqual(Set(phrases).count, phrases.count, "no duplicates")
+    }
+
+    func test_shortTextUnderTheCapIsUnchanged() {
+        // Selection only engages over the cap; small events keep every candidate in order.
+        XCTAssertEqual(
+            MemoryPhraseExtractor.phrases(from: "kind regards and thanks"),
+            [
+                "kind", "regards", "thanks",
+                "kind regards", "regards and", "and thanks",
+                "kind regards and", "regards and thanks"
+            ]
+        )
+    }
+
     func test_longPhrasesAreDropped() {
         let longWord = String(repeating: "a", count: MemoryPhraseExtractor.maxPhraseCharacters + 1)
         let phrases = MemoryPhraseExtractor.phrases(from: "ok \(longWord)")
