@@ -29,6 +29,13 @@ final class PermissionGuidanceController {
         self.hostApp = hostApp ?? PermissionHostApp.current()
     }
 
+    /// The name System Settings shows for this build ("Ghostype", or "Ghostype Dev" for the dev
+    /// scheme). Permission guidance copy interpolates it so steps tell the user to add the app
+    /// they actually see in the list, not the product name.
+    var hostAppDisplayName: String {
+        hostApp.displayName
+    }
+
     deinit {
         trackingTimer?.invalidate()
         if let activationObserver {
