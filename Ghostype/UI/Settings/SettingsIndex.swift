@@ -709,8 +709,12 @@ enum SettingsItem: String, CaseIterable, Identifiable {
             return ["code editor", "editor", "vscode", "vs code", "cursor", "windsurf", "monaco",
                     "code", "per app", "copilot chat"]
         case .accessibility:
+            // Includes the macOS 27 list names: a user who saw "System & App Protection
+            // Override" in Privacy & Security searches for that, not for "Accessibility".
             return ["accessibility", "ax", "permission", "access", "system settings",
-                    "privacy", "grant", "allow"]
+                    "privacy", "grant", "allow", "device control", "data access",
+                    "system & app protection override", "override system protections",
+                    "recently requested"]
         case .inputMonitoring:
             return ["input", "monitoring", "keystrokes", "permission", "keyboard",
                     "privacy", "system settings", "grant", "allow"]

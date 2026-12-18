@@ -331,8 +331,17 @@ private final class PermissionOverlayContentView: NSView {
     }
 
     private func title(hostApp: PermissionHostApp, permission: GhostypePermissionKind) -> NSAttributedString {
-        NSAttributedString(
-            string: "Drag \(hostApp.displayName) to the list above to allow \(permission.title)",
+        // The one-liner comes from the version-aware grant guide: "drag to the list" is right on
+        // macOS 26 and earlier, but on 27.3 the field-reading grant is added with the + button
+        // in System & App Protection Override and needs the full-access choice, so a drag
+        // instruction there would strand the user. The full steps live on the card or pane the
+        // user came from; this label only has room for the next action.
+        let instruction = permission.grantGuide(
+            macOSVersion: .current,
+            appName: hostApp.displayName
+        ).overlayInstruction
+        return NSAttributedString(
+            string: instruction,
             attributes: [
                 .font: NSFont.systemFont(ofSize: 14, weight: .medium),
                 .foregroundColor: NSColor.labelColor.withAlphaComponent(0.82)
