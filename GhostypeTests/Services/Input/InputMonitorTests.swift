@@ -351,4 +351,34 @@ final class InputMonitorTests: XCTestCase {
         _ = monitor.resolveCaptureAwareKeyDown(tab, timestamp: 43)
         XCTAssertEqual(observed, 2)
     }
+
+    // MARK: - Decline diagnostics
+
+    /// Only Tab and the bound accept keys can be the press the user meant as acceptance, so only
+    /// declining those earns a `tab-passed-through` log line. Ordinary typing passes through the
+    /// accept tap constantly and must stay silent.
+    func test_declineLoggingCoversTabAndBoundAcceptKeysOnly() {
+        let unbound: CGKeyCode = CGKeyCode(UInt16.max)
+        // Default binding: Tab accepts, full-accept unbound.
+        XCTAssertTrue(AcceptTapDeclineReason.shouldLog(keyCode: Self.tab, acceptKeyCode: Self.tab, fullAcceptKeyCode: unbound))
+        XCTAssertFalse(AcceptTapDeclineReason.shouldLog(keyCode: 0, acceptKeyCode: Self.tab, fullAcceptKeyCode: unbound))
+        // Rebound acceptance: Tab still logs (it is the key in every failure report), and so do
+        // both bound keys; an unrelated key does not.
+        XCTAssertTrue(AcceptTapDeclineReason.shouldLog(keyCode: Self.tab, acceptKeyCode: Self.backtick, fullAcceptKeyCode: 36))
+        XCTAssertTrue(AcceptTapDeclineReason.shouldLog(keyCode: Self.backtick, acceptKeyCode: Self.backtick, fullAcceptKeyCode: 36))
+        XCTAssertTrue(AcceptTapDeclineReason.shouldLog(keyCode: 36, acceptKeyCode: Self.backtick, fullAcceptKeyCode: 36))
+        XCTAssertFalse(AcceptTapDeclineReason.shouldLog(keyCode: 49, acceptKeyCode: Self.backtick, fullAcceptKeyCode: 36))
+    }
+
+    /// The stage and reason values are log vocabulary that saved `jq` recipes match on; pinning
+    /// them here makes a rename a deliberate, test-visible change.
+    func test_declineReasonLogVocabularyIsStable() {
+        XCTAssertEqual(AcceptTapDeclineReason.stage, "tab-passed-through")
+        XCTAssertEqual(AcceptTapDeclineReason.mainThreadBudgetExceeded.rawValue, "main-thread-budget")
+        XCTAssertEqual(AcceptTapDeclineReason.processingDisabled.rawValue, "processing-disabled")
+        XCTAssertEqual(AcceptTapDeclineReason.bindingMiss.rawValue, "binding-miss")
+        XCTAssertEqual(AcceptTapDeclineReason.noVisibleSuggestion.rawValue, "no-visible-suggestion")
+        XCTAssertEqual(AcceptTapDeclineReason.noEventHandler.rawValue, "no-event-handler")
+        XCTAssertEqual(AcceptTapDeclineReason.coordinatorDeclined.rawValue, "coordinator-declined")
+    }
 }

@@ -516,4 +516,108 @@ final class SuggestionSessionReconciliationTests: XCTestCase {
         XCTAssertEqual(reconciledSession.acceptedText, "wor")
         XCTAssertEqual(reconciledSession.remainingText, "ld again")
     }
+
+    /// Smart-punctuation hosts swap straight quotes for curly ones as a word completes, and the
+    /// swap can reach Accessibility after the ghost is painted. The caret never moved, so the
+    /// anchor must keep matching and Tab must still accept the ghost on screen.
+    func test_reconcile_smartQuoteSwapInAnchorKeepsSessionValid() {
+        let session = GhostypeTestFixtures.activeSession(
+            fullText: " world again",
+            basePrecedingText: "She said \"don't stop\"",
+            baseTrailingText: ""
+        )
+        let liveContext = GhostypeTestFixtures.focusedInputContext(
+            precedingText: "She said \u{201C}don\u{2019}t stop\u{201D}",
+            trailingText: ""
+        )
+
+        let reconciliation = SuggestionSessionReconciler.reconcile(
+            session: session,
+            with: liveContext,
+            pendingInsertionConsumedCount: nil
+        )
+
+        guard case let .valid(reconciledSession, advancement, _) = reconciliation else {
+            XCTFail("Expected the smart-quote swap to keep the anchor valid")
+            return
+        }
+        XCTAssertEqual(reconciledSession.remainingText, " world again")
+        XCTAssertNil(advancement)
+    }
+
+    /// The reverse direction: the anchor already holds curly quotes (the swap landed before the
+    /// ghost appeared) and the live text reports straight ones. Same keystrokes, same verdict.
+    func test_reconcile_straightQuoteReportAgainstCurlyAnchorKeepsSessionValid() {
+        let session = GhostypeTestFixtures.activeSession(
+            fullText: " world again",
+            basePrecedingText: "She said \u{201C}don\u{2019}t stop\u{201D}",
+            baseTrailingText: " \u{201C}tail\u{201D}"
+        )
+        let liveContext = GhostypeTestFixtures.focusedInputContext(
+            precedingText: "She said \"don't stop\"",
+            trailingText: " \"tail\""
+        )
+
+        let reconciliation = SuggestionSessionReconciler.reconcile(
+            session: session,
+            with: liveContext,
+            pendingInsertionConsumedCount: nil
+        )
+
+        guard case .valid = reconciliation else {
+            XCTFail("Expected straight quotes to match a curly anchor")
+            return
+        }
+    }
+
+    /// Typing through the ghost while the host curls the apostrophe the user just typed: the
+    /// consumed suffix differs from the suggestion only by the substitution, so the session
+    /// advances instead of reading as divergence.
+    func test_reconcile_typedThroughCurlyApostropheAdvancesSession() {
+        let session = GhostypeTestFixtures.activeSession(
+            fullText: "don't stop",
+            basePrecedingText: "Please ",
+            baseTrailingText: ""
+        )
+        let liveContext = GhostypeTestFixtures.focusedInputContext(
+            precedingText: "Please don\u{2019}t",
+            trailingText: ""
+        )
+
+        let reconciliation = SuggestionSessionReconciler.reconcile(
+            session: session,
+            with: liveContext,
+            pendingInsertionConsumedCount: nil
+        )
+
+        guard case let .valid(reconciledSession, _, _) = reconciliation else {
+            XCTFail("Expected typing through a curled apostrophe to advance the session")
+            return
+        }
+        XCTAssertEqual(reconciledSession.acceptedText, "don't")
+        XCTAssertEqual(reconciledSession.remainingText, " stop")
+    }
+
+    /// The fold excuses punctuation form only. A genuinely different word in the anchor is still
+    /// divergence, curly quotes or not.
+    func test_reconcile_differentWordBehindCurlyQuotesStillInvalid() {
+        let session = GhostypeTestFixtures.activeSession(
+            fullText: " world again",
+            basePrecedingText: "She said \"don't stop\"",
+            baseTrailingText: ""
+        )
+        let liveContext = GhostypeTestFixtures.focusedInputContext(
+            precedingText: "She said \u{201C}can\u{2019}t stop\u{201D}",
+            trailingText: ""
+        )
+
+        assertInvalid(
+            SuggestionSessionReconciler.reconcile(
+                session: session,
+                with: liveContext,
+                pendingInsertionConsumedCount: nil
+            ),
+            reason: "Overlay hidden because text before the caret no longer matches the suggestion anchor."
+        )
+    }
 }

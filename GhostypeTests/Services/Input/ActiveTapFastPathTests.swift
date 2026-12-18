@@ -43,10 +43,11 @@ nonisolated final class ActiveTapFastPathTests: XCTestCase {
     /// Lock-protected results shared between the background caller and the test thread.
     private final class Results: @unchecked Sendable {
         private let lock = NSLock()
-        private var values: (answer: Bool, bodyRan: Bool, elapsed: TimeInterval) = (true, false, 0)
-        func set(answer: Bool, elapsed: TimeInterval) {
+        private var values: (outcome: ActiveTapGateOutcome, bodyRan: Bool, elapsed: TimeInterval) =
+            (.answered(true), false, 0)
+        func set(outcome: ActiveTapGateOutcome, elapsed: TimeInterval) {
             lock.lock()
-            values.answer = answer
+            values.outcome = outcome
             values.elapsed = elapsed
             lock.unlock()
         }
@@ -55,7 +56,7 @@ nonisolated final class ActiveTapFastPathTests: XCTestCase {
             values.bodyRan = true
             lock.unlock()
         }
-        var snapshot: (answer: Bool, bodyRan: Bool, elapsed: TimeInterval) {
+        var snapshot: (outcome: ActiveTapGateOutcome, bodyRan: Bool, elapsed: TimeInterval) {
             lock.lock()
             defer { lock.unlock() }
             return values
@@ -63,17 +64,19 @@ nonisolated final class ActiveTapFastPathTests: XCTestCase {
     }
 
     /// A busy main thread must not hold a key longer than the budget, and the late decision must
-    /// not run afterwards (otherwise a Tab could be both typed and accepted).
-    func testBusyMainThreadFallsBackAndCancelsLateWork() {
+    /// not run afterwards (otherwise a Tab could be both typed and accepted). The outcome must
+    /// say `timedOut`, not `answered(false)`: the caller logs a timed-out accept key as a
+    /// decline, and conflating the two would hide exactly the failure that log exists to catch.
+    func testBusyMainThreadTimesOutAndCancelsLateWork() {
         let results = Results()
         let finished = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInteractive).async {
             let start = Date()
-            let answer = ActiveTapMainActorGate.run(budget: 0.05, fallback: false) {
+            let outcome = ActiveTapMainActorGate.run(budget: 0.05) {
                 results.markBodyRan()
                 return true
             }
-            results.set(answer: answer, elapsed: Date().timeIntervalSince(start))
+            results.set(outcome: outcome, elapsed: Date().timeIntervalSince(start))
             finished.signal()
         }
         // Keep the main thread busy well past the budget.
@@ -82,7 +85,7 @@ nonisolated final class ActiveTapFastPathTests: XCTestCase {
         DispatchQueue.main.async { drained.fulfill() }
         wait(for: [drained], timeout: 2)
         let values = results.snapshot
-        XCTAssertFalse(values.answer)
+        XCTAssertEqual(values.outcome, .timedOut)
         XCTAssertFalse(values.bodyRan)
         XCTAssertLessThan(values.elapsed, 0.25)
     }
@@ -91,11 +94,11 @@ nonisolated final class ActiveTapFastPathTests: XCTestCase {
         let results = Results()
         let finished = expectation(description: "gate returned")
         DispatchQueue.global().async {
-            let answer = ActiveTapMainActorGate.run(fallback: true) { false }
-            results.set(answer: answer, elapsed: 0)
+            let outcome = ActiveTapMainActorGate.run { false }
+            results.set(outcome: outcome, elapsed: 0)
             finished.fulfill()
         }
         wait(for: [finished], timeout: 2)
-        XCTAssertFalse(results.snapshot.answer)
+        XCTAssertEqual(results.snapshot.outcome, .answered(false))
     }
 }

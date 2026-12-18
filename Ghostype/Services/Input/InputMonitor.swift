@@ -107,9 +107,11 @@ final class InputMonitor {
 
     private var acceptTap: CFMachPort?
     private var acceptRunLoopSource: CFRunLoopSource?
-    /// Whether `acceptTap` is currently intercepting. Between suggestions the tap is disabled
-    /// rather than destroyed (see `updateAcceptTapState`), so this distinguishes an intentional
-    /// pause from the system disabling it on timeout, which the callback re-enables.
+    /// Whether `acceptTap` is currently intercepting, as last verified against the system tap
+    /// (`CGEvent.tapIsEnabled`) rather than assumed from our own enable calls. Between suggestions
+    /// the tap is disabled rather than destroyed (see `updateAcceptTapState`), so this distinguishes
+    /// an intentional pause from the system disabling it on timeout or Secure Input, which the
+    /// callback re-enables and the retry cadence keeps re-checking while the tap is wanted.
     private var acceptTapEnabled = false
     private var acceptTapRetryScheduled = false
 
@@ -162,14 +164,68 @@ final class InputMonitor {
         guard needsMain else {
             return Unmanaged.passUnretained(event)
         }
-        let consume = ActiveTapMainActorGate.run(fallback: false) { [weak self] in
+        let outcome = ActiveTapMainActorGate.run { [weak self] in
             guard let self else { return false }
             let result = isToggleTap
                 ? self.handleToggleTap(type: type, event: event)
                 : self.handleAcceptTap(type: type, event: event)
             return result == nil
         }
-        return consume ? nil : Unmanaged.passUnretained(event)
+        switch outcome {
+        case let .answered(consume):
+            return consume ? nil : Unmanaged.passUnretained(event)
+        case .timedOut:
+            // The decision never ran: the main thread was busy past the budget, so this key
+            // reaches the host unexamined. With a ghost on screen that is indistinguishable
+            // from Ghostype declining the accept, which is why it must leave a log line.
+            if isToggleTap {
+                GhostypeLogger.app.debug(
+                    "Toggle tap passed keyCode=\(keyCode) through: main thread busy past the tap budget"
+                )
+            } else if AcceptTapDeclineReason.shouldLog(
+                keyCode: keyCode,
+                acceptKeyCode: snapshot.acceptKeyCode,
+                fullAcceptKeyCode: snapshot.fullAcceptKeyCode
+            ) {
+                Self.logAcceptDecline(
+                    .mainThreadBudgetExceeded,
+                    keyCode: keyCode,
+                    message: "Accept tap passed keyCode=\(keyCode) through: "
+                        + "main thread busy past the tap budget, accept decision never ran"
+                )
+            }
+            return Unmanaged.passUnretained(event)
+        }
+    }
+
+    /// Whether declining this key earns a log line, resolving the current bindings only when the
+    /// key is not Tab (Tab always logs; see `AcceptTapDeclineReason.shouldLog`). The providers
+    /// read the settings snapshot, so the common typing path stays a single integer comparison.
+    private func shouldLogDecline(forKeyCode keyCode: CGKeyCode) -> Bool {
+        if keyCode == AcceptTapDeclineReason.tabKeyCode { return true }
+        return AcceptTapDeclineReason.shouldLog(
+            keyCode: keyCode,
+            acceptKeyCode: acceptanceBindingProvider().keyCode,
+            fullAcceptKeyCode: fullAcceptanceBindingProvider().keyCode
+        )
+    }
+
+    /// One structured decline line for the JSONL stream, shared by every accept-tap path that
+    /// lets a would-be accept key reach the host. `nonisolated` because the gate-timeout decline
+    /// is decided on the tap thread; `GhostypeLogger` is swift-log based and safe to call there.
+    /// The level check comes first so the metadata dictionary is never built at the default
+    /// `.info` floor, matching `logStage` in the coordinator.
+    nonisolated static func logAcceptDecline(
+        _ reason: AcceptTapDeclineReason,
+        keyCode: CGKeyCode,
+        message: @autoclosure () -> String
+    ) {
+        guard GhostypeLogger.app.logLevel <= .debug else { return }
+        GhostypeLogger.app.debug(.init(stringLiteral: message()), metadata: [
+            "stage": .string(AcceptTapDeclineReason.stage),
+            "decline_reason": .string(reason.rawValue),
+            "key_code": .stringConvertible(keyCode)
+        ])
     }
 
     /// Tracks whether the consuming tap currently owns accept-key semantics. This is separate
@@ -385,11 +441,23 @@ final class InputMonitor {
         // only guarantees the tap exists and is intercepting.
         if let acceptTap {
             CGEvent.tapEnable(tap: acceptTap, enable: true)
-            if !acceptTapEnabled {
+            // Verify instead of trusting the local flag. Secure Input (a password field holding
+            // the keyboard) disables the system tap, and `tapEnable` during Secure Input is a
+            // silent no-op: the flag said enabled while macOS intercepted nothing, so Tab acted
+            // like Tab with a ghost on screen and no log line explained it. Reading the real
+            // state back keeps the flag honest, and the retry keeps asking while a suggestion
+            // still wants the tap, so interception resumes on its own once Secure Input ends.
+            let isEnabled = CGEvent.tapIsEnabled(tap: acceptTap)
+            if isEnabled, !acceptTapEnabled {
                 GhostypeLogger.app.debug("CGEvent accept tap re-enabled")
             }
-            // Secure Input can disable the system tap while this local flag remains true.
-            acceptTapEnabled = true
+            acceptTapEnabled = isEnabled
+            if !isEnabled {
+                GhostypeLogger.app.warning(
+                    "CGEvent accept tap still disabled after enable attempt (Secure Input?); retrying"
+                )
+                scheduleAcceptTapRetry()
+            }
             return
         }
 
@@ -437,10 +505,16 @@ final class InputMonitor {
     /// suggestion only has to re-enable it.
     private func disableAcceptTap() {
         isAcceptTapOwningAcceptKeys = false
-        guard let acceptTap, acceptTapEnabled else { return }
+        guard let acceptTap else { return }
+        // Disable unconditionally rather than trusting `acceptTapEnabled`: if the flag ever
+        // desyncs from the system tap, a skipped disable would leave the tap intercepting while
+        // ownership is released. `tapEnable(false)` on a disabled tap is a no-op.
+        let wasEnabled = acceptTapEnabled || CGEvent.tapIsEnabled(tap: acceptTap)
         CGEvent.tapEnable(tap: acceptTap, enable: false)
         acceptTapEnabled = false
-        GhostypeLogger.app.debug("CGEvent accept tap disabled")
+        if wasEnabled {
+            GhostypeLogger.app.debug("CGEvent accept tap disabled")
+        }
     }
 
     /// Retry a transient tap-creation failure while a visible suggestion still needs Tab.
@@ -556,6 +630,9 @@ final class InputMonitor {
             GhostypeLogger.app.warning("Toggle tap was disabled by system, re-enabling")
             if let toggleTap {
                 CGEvent.tapEnable(tap: toggleTap, enable: true)
+                if !CGEvent.tapIsEnabled(tap: toggleTap) {
+                    GhostypeLogger.app.warning("Toggle tap still disabled after re-enable (Secure Input?)")
+                }
             }
             return Unmanaged.passUnretained(event)
 
@@ -603,6 +680,9 @@ final class InputMonitor {
             GhostypeLogger.app.warning("Observer tap was disabled by system (\(Self.disableReason(type))), re-enabling")
             if let observerTap {
                 CGEvent.tapEnable(tap: observerTap, enable: true)
+                if !CGEvent.tapIsEnabled(tap: observerTap) {
+                    GhostypeLogger.app.warning("Observer tap still disabled after re-enable (Secure Input?)")
+                }
             }
             return Unmanaged.passUnretained(event)
 
@@ -682,9 +762,17 @@ final class InputMonitor {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let acceptTap {
                 GhostypeLogger.app.warning("Accept tap was disabled by system (\(Self.disableReason(type))), re-enabling")
-                acceptTapEnabled = false
                 CGEvent.tapEnable(tap: acceptTap, enable: true)
-                acceptTapEnabled = true
+                // Re-enable is unconditional (the old flag-gated version could leave the tap dead
+                // forever), but it is not guaranteed: during Secure Input it silently does
+                // nothing. Verify, keep the flag honest, and let the retry cadence resume
+                // interception once the system allows it again.
+                acceptTapEnabled = CGEvent.tapIsEnabled(tap: acceptTap)
+                if !acceptTapEnabled {
+                    GhostypeLogger.app.warning(
+                        "Accept tap still disabled after re-enable (Secure Input?); retrying while wanted"
+                    )
+                }
                 if acceptTapWanted { scheduleAcceptTapRetry() }
             }
             return Unmanaged.passUnretained(event)
@@ -699,9 +787,12 @@ final class InputMonitor {
             }
 
             guard shouldProcessEventsProvider() else {
-                if keyCode(from: event) == 48 {
-                    GhostypeLogger.app.debug(
-                        "Tab passed: processing disabled (mods=\(ShortcutModifierMask(eventFlags: event.flags).rawValue))"
+                if shouldLogDecline(forKeyCode: keyCode(from: event)) {
+                    Self.logAcceptDecline(
+                        .processingDisabled,
+                        keyCode: keyCode(from: event),
+                        message: "Accept tap passed keyCode=\(keyCode(from: event)) through: "
+                            + "processing disabled (mods=\(ShortcutModifierMask(eventFlags: event.flags).rawValue))"
                     )
                 }
                 return Unmanaged.passUnretained(event)
@@ -757,9 +848,12 @@ final class InputMonitor {
     /// to test: a successful coordinator accept is the only path that consumes the original key.
     func handleAcceptKeyDown(_ keyEvent: InputMonitorKeyEvent) -> InputMonitorAcceptTapDecision {
         guard shouldProcessEventsProvider() else {
-            if keyEvent.keyCode == 48 {
-                GhostypeLogger.app.debug(
-                    "Tab passed: processing disabled (mods=\(ShortcutModifierMask(eventFlags: keyEvent.flags).rawValue))"
+            if shouldLogDecline(forKeyCode: keyEvent.keyCode) {
+                Self.logAcceptDecline(
+                    .processingDisabled,
+                    keyCode: keyEvent.keyCode,
+                    message: "Accept tap passed keyCode=\(keyEvent.keyCode) through: "
+                        + "processing disabled (mods=\(ShortcutModifierMask(eventFlags: keyEvent.flags).rawValue))"
                 )
             }
             return .passThrough
@@ -775,11 +869,15 @@ final class InputMonitor {
         } else if keyEvent.keyCode == 49, ShortcutModifierMask(eventFlags: keyEvent.flags) == [.control, .option] {
             kind = .cycleAlternatives
         } else {
-            if keyEvent.keyCode == 48 {
+            if shouldLogDecline(forKeyCode: keyEvent.keyCode) {
                 let binding = acceptanceBindingProvider()
                 let modifiers = ShortcutModifierMask(eventFlags: keyEvent.flags)
-                GhostypeLogger.app.debug(
-                    "Tab binding miss: event=\(modifiers.rawValue), accept=\(binding.keyCode)/\(binding.modifiers.rawValue)"
+                Self.logAcceptDecline(
+                    .bindingMiss,
+                    keyCode: keyEvent.keyCode,
+                    message: "Accept tap passed keyCode=\(keyEvent.keyCode) through: binding miss "
+                        + "(event mods=\(modifiers.rawValue), "
+                        + "accept=\(binding.keyCode)/\(binding.modifiers.rawValue))"
                 )
             }
             return .notHandled
@@ -789,14 +887,21 @@ final class InputMonitor {
         // key. When a visible overlay exists, the coordinator remains the final validator and can
         // clean up stale UI before this method passes the original key through.
         guard shouldConsumeAcceptKeyProvider() else {
-            let message = "Accept tap declining to consume keyCode=\(keyEvent.keyCode): "
-                + "coordinator reports no visible suggestion"
-            GhostypeLogger.app.debug("\(message)")
+            Self.logAcceptDecline(
+                .noVisibleSuggestion,
+                keyCode: keyEvent.keyCode,
+                message: "Accept tap declining to consume keyCode=\(keyEvent.keyCode): "
+                    + "coordinator reports no visible suggestion"
+            )
             return .passThrough
         }
 
         guard let onEvent else {
-            GhostypeLogger.app.debug("Accept tap declining to consume keyCode=\(keyEvent.keyCode): no event handler")
+            Self.logAcceptDecline(
+                .noEventHandler,
+                keyCode: keyEvent.keyCode,
+                message: "Accept tap declining to consume keyCode=\(keyEvent.keyCode): no event handler"
+            )
             return .passThrough
         }
 
@@ -808,8 +913,11 @@ final class InputMonitor {
             isAutorepeat: keyEvent.isAutorepeat
         )
         guard onEvent(capturedEvent) else {
-            GhostypeLogger.app.debug(
-                "Accept tap passed keyCode=\(keyEvent.keyCode) through because coordinator declined acceptance"
+            Self.logAcceptDecline(
+                .coordinatorDeclined,
+                keyCode: keyEvent.keyCode,
+                message: "Accept tap passed keyCode=\(keyEvent.keyCode) through "
+                    + "because coordinator declined acceptance"
             )
             return .passThrough
         }
