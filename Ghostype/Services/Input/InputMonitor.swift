@@ -760,21 +760,7 @@ final class InputMonitor {
     func handleAcceptTap(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            if let acceptTap {
-                GhostypeLogger.app.warning("Accept tap was disabled by system (\(Self.disableReason(type))), re-enabling")
-                CGEvent.tapEnable(tap: acceptTap, enable: true)
-                // Re-enable is unconditional (the old flag-gated version could leave the tap dead
-                // forever), but it is not guaranteed: during Secure Input it silently does
-                // nothing. Verify, keep the flag honest, and let the retry cadence resume
-                // interception once the system allows it again.
-                acceptTapEnabled = CGEvent.tapIsEnabled(tap: acceptTap)
-                if !acceptTapEnabled {
-                    GhostypeLogger.app.warning(
-                        "Accept tap still disabled after re-enable (Secure Input?); retrying while wanted"
-                    )
-                }
-                if acceptTapWanted { scheduleAcceptTapRetry() }
-            }
+            handleAcceptTapDisabled(type: type)
             return Unmanaged.passUnretained(event)
 
         case .keyDown:
@@ -816,6 +802,23 @@ final class InputMonitor {
         default:
             return Unmanaged.passUnretained(event)
         }
+    }
+
+    /// The system disabled the accept tap (timeout or user input). Re-enable is unconditional
+    /// (the old flag-gated version could leave the tap dead forever), but it is not guaranteed:
+    /// during Secure Input it silently does nothing. Verify, keep the flag honest, and let the
+    /// retry cadence resume interception once the system allows it again.
+    private func handleAcceptTapDisabled(type: CGEventType) {
+        guard let acceptTap else { return }
+        GhostypeLogger.app.warning("Accept tap was disabled by system (\(Self.disableReason(type))), re-enabling")
+        CGEvent.tapEnable(tap: acceptTap, enable: true)
+        acceptTapEnabled = CGEvent.tapIsEnabled(tap: acceptTap)
+        if !acceptTapEnabled {
+            GhostypeLogger.app.warning(
+                "Accept tap still disabled after re-enable (Secure Input?); retrying while wanted"
+            )
+        }
+        if acceptTapWanted { scheduleAcceptTapRetry() }
     }
 
     /// The consuming tap's entry for a physical key-down. While an emoji or macro capture is open, a
