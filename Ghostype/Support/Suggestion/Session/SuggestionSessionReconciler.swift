@@ -89,7 +89,7 @@ enum SuggestionSessionReconciler {
 
         var nextPendingInsertionConsumedCount = pendingInsertionConsumedCount
         let consumedSuffix = String(
-            Self.spaceNormalized(liveContext.precedingText).dropFirst(session.baseContext.precedingText.count)
+            Self.hostNormalized(liveContext.precedingText).dropFirst(session.baseContext.precedingText.count)
         )
         if let consumedTextReconciliation = reconcileConsumedSuggestionText(
             session: session,
@@ -167,14 +167,48 @@ enum SuggestionSessionReconciler {
         )
     }
 
-    /// Text with every non-breaking space read as a plain space. Chromium's contenteditable stores
-    /// a space typed at the end of a line as U+00A0 and turns it back into U+0020 once the next
-    /// character arrives (measured live in Chrome: typing the space the ghost suggested read as
-    /// "typed text diverged", and the next letter as "text no longer matches the anchor"). Both
-    /// forms are the same keystroke to the user, so every comparison here treats them alike;
-    /// the two are one UTF-16 unit each, so offsets are unchanged.
-    static func spaceNormalized(_ text: String) -> String {
-        text.replacingOccurrences(of: "\u{00A0}", with: " ")
+    /// Text with host-substituted punctuation read as the plain character the user typed.
+    ///
+    /// Hosts rewrite punctuation behind the user's back: Chromium's contenteditable stores a space
+    /// typed at the end of a line as U+00A0 and turns it back into U+0020 once the next character
+    /// arrives (measured live in Chrome: typing the space the ghost suggested read as "typed text
+    /// diverged", and the next letter as "text no longer matches the anchor"), and smart-punctuation
+    /// hosts (Mail, Notes, Word, Google Docs) swap straight quotes and apostrophes for curly ones
+    /// as a word completes. That swap can land in Accessibility after the ghost is already painted,
+    /// so an accept-time comparison against the anchor sees different text even though the caret
+    /// never moved and the ghost still matches what Tab would insert. Both forms are the same
+    /// keystroke to the user, so every comparison here treats them alike.
+    ///
+    /// Every fold is one UTF-16 unit to one UTF-16 unit, so character offsets and the
+    /// consumed-suffix arithmetic built on them are unchanged. Length-changing substitutions
+    /// (ellipsis for three dots, em dash for two hyphens) are deliberately not folded: excusing
+    /// those would require re-deriving every offset in this file, for a transform that fires on
+    /// text the user typed before the ghost appeared and is therefore already in the anchor.
+    static func hostNormalized(_ text: String) -> String {
+        // Fast path: most field text contains none of the folded characters, and reconciliation
+        // runs against the whole preceding text on every poll. Returning the original string
+        // keeps the common case allocation-free.
+        guard text.unicodeScalars.contains(where: { foldedHostScalar($0) != nil }) else {
+            return text
+        }
+        var result = ""
+        result.reserveCapacity(text.count)
+        for scalar in text.unicodeScalars {
+            result.unicodeScalars.append(foldedHostScalar(scalar) ?? scalar)
+        }
+        return result
+    }
+
+    /// The plain character a host-substituted scalar stands for, or nil when the scalar is not a
+    /// known substitution. Kept as a switch so the fold set reads as one auditable list.
+    private static func foldedHostScalar(_ scalar: Unicode.Scalar) -> Unicode.Scalar? {
+        switch scalar.value {
+        case 0x00A0: return " " // non-breaking space
+        case 0x2018, 0x2019, 0x02BC: return "'" // curly single quotes, modifier apostrophe
+        case 0x201C, 0x201D, 0x201E: return "\"" // curly double quotes, low double quote
+        case 0x2010, 0x2011: return "-" // hyphen, non-breaking hyphen
+        default: return nil
+        }
     }
 
     private static func reconcileTrailingText(
@@ -183,7 +217,7 @@ enum SuggestionSessionReconciler {
         pendingInsertionConsumedCount: Int?,
         isAwaitingInsertedTextSync: Bool
     ) -> SuggestionSessionReconciliation? {
-        guard spaceNormalized(liveContext.trailingText) != spaceNormalized(session.baseContext.trailingText) else {
+        guard hostNormalized(liveContext.trailingText) != hostNormalized(session.baseContext.trailingText) else {
             return nil
         }
 
@@ -191,7 +225,7 @@ enum SuggestionSessionReconciler {
         // text snapshot catches up. Right after Tab insertion that makes the trailing-text slice
         // look changed even though the active suggestion tail is still valid.
         if isAwaitingInsertedTextSync,
-           spaceNormalized(liveContext.precedingText).hasPrefix(spaceNormalized(session.baseContext.precedingText)) {
+           hostNormalized(liveContext.precedingText).hasPrefix(hostNormalized(session.baseContext.precedingText)) {
             return tolerateTransientPostInsertionLag(
                 session: session,
                 pendingInsertionConsumedCount: pendingInsertionConsumedCount
@@ -209,7 +243,7 @@ enum SuggestionSessionReconciler {
         pendingInsertionConsumedCount: Int?,
         isAwaitingInsertedTextSync: Bool
     ) -> SuggestionSessionReconciliation? {
-        guard !spaceNormalized(liveContext.precedingText).hasPrefix(spaceNormalized(session.baseContext.precedingText)) else {
+        guard !hostNormalized(liveContext.precedingText).hasPrefix(hostNormalized(session.baseContext.precedingText)) else {
             return nil
         }
 
@@ -232,7 +266,7 @@ enum SuggestionSessionReconciler {
         pendingInsertionConsumedCount: Int?,
         isAwaitingInsertedTextSync: Bool
     ) -> SuggestionSessionReconciliation? {
-        guard !spaceNormalized(session.fullText).hasPrefix(consumedSuffix) else {
+        guard !hostNormalized(session.fullText).hasPrefix(consumedSuffix) else {
             return nil
         }
 

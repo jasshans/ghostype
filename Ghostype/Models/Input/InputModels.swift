@@ -103,3 +103,48 @@ struct CapturedInputEvent: Equatable {
         }
     }
 }
+
+/// Why the consuming accept tap let a key reach the host instead of accepting the visible ghost.
+///
+/// Every decline path in `InputMonitor` maps to one of these values and logs it under the shared
+/// `tab-passed-through` stage, the same stage the coordinator uses for its own declines. That makes
+/// one `jq 'select(.stage == "tab-passed-through")'` query answer "why did Tab act like Tab" for
+/// the whole chain, tap thread included. A decline with no log line is the failure mode this type
+/// exists to prevent: the next occurrence would be undiagnosable.
+///
+/// The raw values are stable log vocabulary, not user-facing text. Renaming one breaks saved `jq`
+/// recipes, so treat them like stage names.
+enum AcceptTapDeclineReason: String, Equatable, Sendable {
+    /// The main actor did not start the accept decision within the tap's time budget, so the key
+    /// passed through rather than freezing the keyboard (see `ActiveTapMainActorGate`).
+    case mainThreadBudgetExceeded = "main-thread-budget"
+    /// `shouldProcessEventsProvider` said Ghostype must not act in the current app or state
+    /// (globally disabled, paused, terminal, per-app disabled).
+    case processingDisabled = "processing-disabled"
+    /// The key was Tab or a bound accept key, but its modifiers did not match the binding resolved
+    /// for the focused app, so it was never an accept press.
+    case bindingMiss = "binding-miss"
+    /// The fail-open preflight reported no visible suggestion (and no armed post-exhaustion
+    /// window), so the tap declined to route the key into the coordinator at all.
+    case noVisibleSuggestion = "no-visible-suggestion"
+    /// No coordinator event handler was installed. Wiring bug if it ever fires.
+    case noEventHandler = "no-event-handler"
+    /// The coordinator received the press and declined it. Its own `tab-passed-through` line
+    /// carries the specific validation reason; this value marks the tap-side half of that pair.
+    case coordinatorDeclined = "coordinator-declined"
+
+    /// Stage name shared with coordinator declines in the JSONL stream.
+    static let stage = "tab-passed-through"
+
+    /// Tab's key code. Tab is always worth logging: it is the default accept key and the one in
+    /// every "Tab acted like Tab" report, even when the user rebound acceptance elsewhere.
+    static let tabKeyCode: CGKeyCode = 48
+
+    /// Whether declining this key is worth a log line. Ordinary typing passes through the accept
+    /// tap constantly and must stay silent; only Tab and the two bound accept keys can be the
+    /// press the user meant as acceptance. The unbound full-accept sentinel (`UInt16.max`) never
+    /// equals a physical key code, so it needs no special case.
+    static func shouldLog(keyCode: CGKeyCode, acceptKeyCode: CGKeyCode, fullAcceptKeyCode: CGKeyCode) -> Bool {
+        keyCode == tabKeyCode || keyCode == acceptKeyCode || keyCode == fullAcceptKeyCode
+    }
+}
