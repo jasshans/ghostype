@@ -23,6 +23,15 @@ final class ScreenTextExtractorTests: XCTestCase {
         await assertNoRecognizedText(from: image, extractor: ScreenTextExtractor())
     }
 
+    func test_uniformityDetectorSkipsOnlyPixelUniformImages() throws {
+        XCTAssertTrue(ScreenImageUniformity.isUniform(try makeSolidImage(width: 128, height: 128)))
+        XCTAssertFalse(ScreenImageUniformity.isUniform(try makeMarkedImage(width: 128, height: 128)))
+    }
+
+    func test_uniformityDetectorFindsSmallMarkBetweenSamplePoints() throws {
+        XCTAssertFalse(ScreenImageUniformity.isUniform(try makeMarkedImage(width: 128, height: 128, markSize: 2)))
+    }
+
     // MARK: - OCRWorkGate
     //
     // These pin the fix for a production hang: one Vision request wedged inside TextRecognition,
@@ -153,6 +162,28 @@ final class ScreenTextExtractorTests: XCTestCase {
         )
         context.setFillColor(CGColor(gray: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func makeMarkedImage(width: Int, height: Int, markSize: Int? = nil) throws -> CGImage {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        let markWidth = markSize ?? max(2, width / 32)
+        let markHeight = markSize ?? height / 3
+        context.fill(CGRect(x: width / 4 + 2, y: height / 3 + 2, width: markWidth, height: markHeight))
         return try XCTUnwrap(context.makeImage())
     }
 }

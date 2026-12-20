@@ -65,8 +65,41 @@ final class MacroTriggerStateMachineTests: XCTestCase {
     func test_spaceTerminatesCapture_withoutConsuming() {
         var sut = MacroTriggerStateMachine()
         openCapture(&sut)
-        _ = sut.reduce(.character("5"), hasInsertableResult: false)
+        for character in "hello" {
+            _ = sut.reduce(.character(character), hasInsertableResult: false)
+        }
         let output = sut.reduce(.character(" "), hasInsertableResult: false)
+        XCTAssertEqual(output.actions, [.cancel])
+        XCTAssertFalse(output.consumesKey)
+        XCTAssertFalse(sut.isCapturing)
+    }
+
+    func test_settingsExamplesKeepCaptureAcrossOnlyTheirValidSpaces() {
+        for query in ["10km to mi", "$100 to eur", "next fri"] {
+            var sut = MacroTriggerStateMachine()
+            openCapture(&sut)
+            var capturedSoFar = ""
+            for character in query {
+                capturedSoFar.append(character)
+                let output = sut.reduce(.character(character), hasInsertableResult: false)
+                XCTAssertEqual(output.actions, [.updateQuery(capturedSoFar)], query)
+            }
+            guard case let .capturing(captured) = sut.state else {
+                return XCTFail("Expected capture to remain open for /\(query)")
+            }
+            XCTAssertEqual(captured, query)
+        }
+    }
+
+    func test_ordinarySlashSentenceStillStopsAtWhitespace() {
+        var sut = MacroTriggerStateMachine()
+        openCapture(&sut)
+        for character in "hello" {
+            _ = sut.reduce(.character(character), hasInsertableResult: false)
+        }
+
+        let output = sut.reduce(.character(" "), hasInsertableResult: false)
+
         XCTAssertEqual(output.actions, [.cancel])
         XCTAssertFalse(output.consumesKey)
         XCTAssertFalse(sut.isCapturing)
@@ -146,11 +179,13 @@ final class MacroTriggerStateMachineTests: XCTestCase {
     }
 
     func test_terminatorIsRememberedAsTheBoundaryForTheNextSlash() {
-        // A whitespace terminator leaves the machine at a boundary, so `/5 /` reopens immediately;
+        // A whitespace terminator leaves the machine at a boundary, so `/hello /` reopens immediately;
         // a punctuation terminator does not, so `/5!/` stays closed like any mid-word slash.
         var afterSpace = MacroTriggerStateMachine()
         openCapture(&afterSpace)
-        _ = afterSpace.reduce(.character("5"), hasInsertableResult: false)
+        for character in "hello" {
+            _ = afterSpace.reduce(.character(character), hasInsertableResult: false)
+        }
         _ = afterSpace.reduce(.character(" "), hasInsertableResult: false)
         XCTAssertEqual(afterSpace.reduce(.character("/"), hasInsertableResult: false).actions, [.open])
 
@@ -165,6 +200,9 @@ final class MacroTriggerStateMachineTests: XCTestCase {
     func test_queryGrammar_acceptsOperatorsAndRejectsTerminators() {
         for character in Array("aZ09+-*/^%(),.=>") {
             XCTAssertTrue(MacroQueryGrammar.extends(character), "\(character) should extend the query")
+        }
+        for character in Array("$€£¥₹₩₽฿₪₱") {
+            XCTAssertTrue(MacroQueryGrammar.extends(character), "\(character) should extend a currency query")
         }
         for character in Array(" \t!?:;<'\"") {
             XCTAssertFalse(MacroQueryGrammar.extends(character), "\(character) should end capture")

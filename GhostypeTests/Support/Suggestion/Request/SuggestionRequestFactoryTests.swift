@@ -503,6 +503,34 @@ final class SuggestionRequestFactoryTests: XCTestCase {
         XCTAssertTrue(result.request.prompt.hasSuffix("Thanks again for"))
     }
 
+    func test_browserPageContextReachesPromptWithDomainAndTypedPrefix() {
+        let context = GhostypeTestFixtures.focusedInputContext(
+            applicationName: "Google Chrome",
+            bundleIdentifier: "com.google.Chrome",
+            precedingText: "The beta release is planned for ",
+            isWebContentField: true,
+            focusedURLString: "https://calendar.google.com/calendar/u/0/r/week?token=private",
+            windowTitle: "Project Context Test - Google Chrome",
+            fieldPlaceholder: "Reply draft"
+        )
+        let pageText = "The beta release moved to 18 March because the Google Workspace calendar sync still drops recurring events."
+
+        let result = SuggestionRequestFactory.buildRequest(
+            context: context,
+            settings: GhostypeTestFixtures.settingsSnapshot(isSurfaceContextEnabled: true),
+            configuration: .standard,
+            visualContextSummary: pageText
+        )
+
+        XCTAssertTrue(result.request.prompt.contains("Google Workspace calendar sync still drops recurring events"))
+        XCTAssertTrue(result.request.prompt.contains("18 March"))
+        XCTAssertTrue(result.request.prompt.contains("Domain: calendar.google.com"))
+        XCTAssertTrue(result.request.prompt.contains("Title: Project Context Test"))
+        XCTAssertTrue(result.request.prompt.hasSuffix("The beta release is planned for "))
+        XCTAssertFalse(result.request.prompt.contains("/calendar/u/0"), "Only the sanitized domain should reach the prompt")
+        XCTAssertFalse(result.request.prompt.contains("token=private"), "URL query parameters must not reach the prompt")
+    }
+
     func test_buildRequest_omitsSurfaceContextWhenDisabled() {
         let context = GhostypeTestFixtures.focusedInputContext(
             applicationName: "Mail",

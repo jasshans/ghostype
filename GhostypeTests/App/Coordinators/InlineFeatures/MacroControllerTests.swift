@@ -19,8 +19,13 @@ final class MacroControllerTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeHarness(isSecure: Bool = false, acceptKeyLabel: String? = "Tab") -> Harness {
-        let harness = Harness(isSecure: isSecure, acceptKeyLabel: acceptKeyLabel)
+    private func makeHarness(
+        isSecure: Bool = false,
+        acceptKeyLabel: String? = "Tab",
+        macroResults: [String: MacroResult]? = nil
+    ) -> Harness {
+        let results = macroResults ?? ["2+2": MacroResult(previewText: "= 4", insertionText: "2+2=4")]
+        let harness = Harness(isSecure: isSecure, acceptKeyLabel: acceptKeyLabel, macroResults: results)
         harnesses.append(harness)
         return harness
     }
@@ -194,6 +199,32 @@ final class MacroControllerTests: XCTestCase {
         XCTAssertTrue(harness.inserter.calls.isEmpty)
     }
 
+    func test_settingsExamplesReplaceTheWholeSpacedQueryWhenAccepted() {
+        let cases: [(query: String, insertion: String)] = [
+            ("10km to mi", "6.214 mi"),
+            ("$100 to eur", "€92.00"),
+            ("next fri", "Jun 5, 2026")
+        ]
+
+        for testCase in cases {
+            let harness = makeHarness(macroResults: [
+                testCase.query: MacroResult(previewText: "preview", insertionText: testCase.insertion)
+            ])
+            harness.type("/\(testCase.query)")
+
+            XCTAssertTrue(harness.controller.isCapturing, testCase.query)
+            XCTAssertTrue(harness.panel.isVisible, testCase.query)
+            XCTAssertTrue(harness.controller.observe(InlineFeatureKeys.key(InlineFeatureKeys.tab)), testCase.query)
+            drainInlineFeatureMainQueue()
+
+            XCTAssertEqual(
+                harness.inserter.calls,
+                [.init(deleteCount: testCase.query.count + 1, text: testCase.insertion)],
+                testCase.query
+            )
+        }
+    }
+
     // MARK: - Lifecycle and gating
 
     func test_secureFieldAbortsOpen() {
@@ -285,14 +316,10 @@ final class MacroControllerTests: XCTestCase {
             set { flags.wordAcceptModifiers = newValue }
         }
 
-        init(isSecure: Bool, acceptKeyLabel: String?) {
-            // A fixed table keeps the evaluator out of the picture: only "2+2" has a result, and its
-            // preview and insertion texts differ so tests can tell which one reached the field.
-            let engine = MacroEngine(evaluators: [
-                InlineFeatureMacroTable(results: [
-                    "2+2": MacroResult(previewText: "= 4", insertionText: "2+2=4")
-                ])
-            ])
+        init(isSecure: Bool, acceptKeyLabel: String?, macroResults: [String: MacroResult]) {
+            // A fixed table keeps the evaluator out of the picture; distinct preview and insertion
+            // text lets tests verify which exact payload reached the field on accept.
+            let engine = MacroEngine(evaluators: [InlineFeatureMacroTable(results: macroResults)])
             let focus = InlineFeatureFocusStub(isSecure: isSecure, caretRect: Self.caretRect)
             let inserter = InlineFeatureRecordingInserter()
             let panel = InlineFeaturePreviewPanelStub()

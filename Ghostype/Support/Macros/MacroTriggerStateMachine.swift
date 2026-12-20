@@ -63,7 +63,7 @@ nonisolated struct MacroTriggerStateMachine {
     ) -> Output {
         switch input {
         case let .character(character):
-            if MacroQueryGrammar.extends(character) {
+            if MacroQueryGrammar.extends(character, after: query) {
                 let extended = query + String(character)
                 state = .capturing(query: extended)
                 return Output(actions: [.updateQuery(extended)], consumesKey: false)
@@ -147,6 +147,61 @@ nonisolated enum MacroQueryGrammar {
         if character.isLetter || character.isNumber {
             return true
         }
-        return "+-*/^%(),.=>".contains(character)
+        return "+-*/^%(),.=>".contains(character) || currencySymbols.contains(character)
     }
+
+    /// Whitespace is part of the documented conversion and date forms, but accepting it in every
+    /// query would keep ordinary `/hello world` text captured as a macro. Permit it only while the
+    /// current text is a plausible numeric/currency conversion or a weekday prefix.
+    static func extends(_ character: Character, after query: String) -> Bool {
+        guard character.isWhitespace else { return extends(character) }
+        return canContinueSpacedMacro(query)
+    }
+
+    private static func canContinueSpacedMacro(_ query: String) -> Bool {
+        let parts = query.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard let first = parts.first else { return false }
+
+        if parts.count == 1 {
+            return ["next", "this", "last"].contains(first.lowercased()) || isNumericSource(first)
+        }
+
+        guard isNumericSource(first) else { return false }
+        if parts.count == 2 {
+            // Supports `/10 km`, `/100 dollars`, and the separator in `/10km to mi`.
+            return parts[1].lowercased() == "to" || isWordToken(parts[1])
+        }
+        if parts.count == 3 {
+            // Keeps the separator before the target (`/10 km to mi`) inside the capture.
+            return isWordToken(parts[1]) && parts[2].lowercased() == "to"
+        }
+        if parts.count == 4 {
+            // A completed target may be followed by whitespace before the user accepts it.
+            return isWordToken(parts[1]) && parts[2].lowercased() == "to" && isWordToken(parts[3])
+        }
+        return false
+    }
+
+    private static func isNumericSource(_ token: String) -> Bool {
+        guard !token.isEmpty else { return false }
+        let amount: Substring
+        let remainder: Substring
+        if let first = token.first, currencySymbols.contains(first) {
+            amount = token.dropFirst()
+            remainder = ""
+        } else {
+            let numberEnd = token.firstIndex { !$0.isNumber && $0 != "." && $0 != "," && $0 != "+" && $0 != "-" }
+            guard let numberEnd else { return Double(token) != nil }
+            amount = token[..<numberEnd]
+            remainder = token[numberEnd...]
+        }
+        guard Double(amount) != nil else { return false }
+        return remainder.isEmpty || remainder.allSatisfy(\.isLetter)
+    }
+
+    private static func isWordToken(_ token: String) -> Bool {
+        !token.isEmpty && token.allSatisfy(\.isLetter)
+    }
+
+    private static let currencySymbols: Set<Character> = ["$", "€", "£", "¥", "₹", "₩", "₽", "฿", "₪", "₱"]
 }
