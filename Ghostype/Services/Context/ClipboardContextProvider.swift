@@ -1,14 +1,16 @@
 import AppKit
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 /// Reads the current pasteboard only when Ghostype is about to build a prompt.
 ///
 /// Clipboard contents are highly sensitive and change outside Ghostype's control, so this service
-/// never caches or publishes clipboard *text*. Image summaries (format, size, filename — never
-/// text) are memoized per `changeCount` so a copied image is not re-decoded on every prediction;
-/// a new `changeCount` invalidates them. The coordinator asks for a fresh, bounded description at
-/// generation time, and `SuggestionRequestFactory` still owns the final prompt clipping policy.
+/// never caches or publishes clipboard *text*. Image summaries contain only format, dimensions,
+/// and filename. ImageIO reads image headers and properties without asking AppKit to decode a full
+/// bitmap on the main thread. Summaries are memoized per `changeCount`; a new copy invalidates them.
+/// The coordinator asks for a fresh, bounded description at generation time, and
+/// `SuggestionRequestFactory` still owns the final prompt clipping policy.
 @MainActor
 final class ClipboardContextProvider: ClipboardContextProviding {
     private let pasteboard: NSPasteboard
@@ -39,6 +41,14 @@ final class ClipboardContextProvider: ClipboardContextProviding {
     private static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     private static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
 
+    private static let knownImageTypes: [(type: UTType, label: String)] = [
+        (.png, "PNG"),
+        (.jpeg, "JPEG"),
+        (.tiff, "TIFF"),
+        (.gif, "GIF"),
+        (.heic, "HEIC")
+    ]
+
     private func normalizedText(_ text: String?) -> String? {
         guard let text else {
             return nil
@@ -52,17 +62,31 @@ final class ClipboardContextProvider: ClipboardContextProviding {
         return trimmed
     }
 
-    /// Decoding a copied image fetches and decodes the whole PNG on the main thread, and with an
-    /// image on the clipboard that ran on every prediction, long enough to stall the keyboard taps.
-    /// The summary holds only format and size, never clipboard text, so it is memoized per copy.
+    /// Image context is read as metadata rather than through `NSImage`, which may synchronously
+    /// decode the full bitmap on this main-actor path. That decode can stall normal typing after a
+    /// large image is copied. The result is memoized per copy, so ImageIO is consulted only once.
     private func imageContext() -> String? {
         let changeCount = pasteboard.changeCount
         if let cachedImageContext, cachedImageContext.changeCount == changeCount {
             return cachedImageContext.summary
         }
-        let summary = NSImage(pasteboard: pasteboard).map {
-            imageSummary(for: $0, format: preferredImageFormat())
-        } ?? imageFileContext()
+
+        let pasteboardTypes = Set(pasteboard.types ?? [])
+        var summary: String?
+        for (type, label) in Self.knownImageTypes {
+            let pasteboardType = NSPasteboard.PasteboardType(type.identifier)
+            guard pasteboardTypes.contains(pasteboardType),
+                  let data = pasteboard.data(forType: pasteboardType)
+            else {
+                continue
+            }
+            summary = Self.imageSummary(for: data, format: label)
+            break
+        }
+        if summary == nil {
+            summary = imageFileContext()
+        }
+
         cachedImageContext = (changeCount, summary)
         return summary
     }
@@ -82,63 +106,48 @@ final class ClipboardContextProvider: ClipboardContextProviding {
         }
 
         let format = imageURL.pathExtension.isEmpty ? nil : imageURL.pathExtension.uppercased()
-        let image = NSImage(contentsOf: imageURL)
-        let imageDescription = image.map { imageSummary(for: $0, format: format) }
-            ?? "Image file"
-
+        let imageDescription = Self.imageSummary(for: imageURL, format: format)
         return "\(imageDescription): \(imageURL.lastPathComponent)"
     }
 
-    private func imageSummary(for image: NSImage, format: String?) -> String {
-        let details = [
-            format,
-            pixelDimensions(for: image)
-        ].compactMap { $0 }
+    private static func imageSummary(for data: Data, format: String?) -> String {
+        imageSummary(format: format, dimensions: pixelDimensions(for: data))
+    }
 
+    private static func imageSummary(for url: URL, format: String?) -> String {
+        imageSummary(format: format, dimensions: pixelDimensions(for: url))
+    }
+
+    private static func imageSummary(format: String?, dimensions: String?) -> String {
+        let details = [format, dimensions].compactMap { $0 }
         guard !details.isEmpty else {
-            return "Image"
+            return "Image file"
         }
 
         return "Image (\(details.joined(separator: ", ")))"
     }
 
-    private func preferredImageFormat() -> String? {
-        let knownTypes: [(UTType, String)] = [
-            (.png, "PNG"),
-            (.jpeg, "JPEG"),
-            (.tiff, "TIFF"),
-            (.gif, "GIF"),
-            (.heic, "HEIC")
-        ]
-
-        let pasteboardTypes = Set(pasteboard.types ?? [])
-        for (type, label) in knownTypes where pasteboardTypes.contains(
-            NSPasteboard.PasteboardType(type.identifier)
-        ) {
-            return label
-        }
-
-        return nil
+    private static func pixelDimensions(for data: Data) -> String? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return pixelDimensions(from: source)
     }
 
-    private func pixelDimensions(for image: NSImage) -> String? {
-        let bestRepresentation = image.representations
-            .filter { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
-            .max { lhs, rhs in
-                lhs.pixelsWide * lhs.pixelsHigh < rhs.pixelsWide * rhs.pixelsHigh
-            }
+    private static func pixelDimensions(for url: URL) -> String? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return pixelDimensions(from: source)
+    }
 
-        if let bestRepresentation {
-            return "\(bestRepresentation.pixelsWide)x\(bestRepresentation.pixelsHigh) px"
-        }
-
-        let pointWidth = Int(image.size.width.rounded())
-        let pointHeight = Int(image.size.height.rounded())
-        guard pointWidth > 0, pointHeight > 0 else {
+    private static func pixelDimensions(from source: CGImageSource) -> String? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as NSDictionary?,
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0,
+              height > 0
+        else {
             return nil
         }
 
-        return "\(pointWidth)x\(pointHeight) pt"
+        return "\(width)x\(height) px"
     }
 
     private func isImageFile(_ url: URL) -> Bool {
