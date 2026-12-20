@@ -36,6 +36,18 @@ struct CurrencyEvaluator: MacroEvaluating {
     private static func parseAmount(_ lhs: String) -> (amount: Double, token: String)? {
         let trimmed = lhs.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
+
+        // Multi-character currency symbols such as C$, A$, HK$, and R$ are valid before the amount
+        // too. Match the longest symbol first so `HK$100` is not mistaken for a shorter prefix.
+        let lowered = trimmed.lowercased()
+        for symbol in leadingCurrencySymbols {
+            guard lowered.hasPrefix(symbol) else { continue }
+            let amountText = trimmed.dropFirst(symbol.count).trimmingCharacters(in: .whitespaces)
+            if let amount = Double(amountText) {
+                return (amount, symbol.lowercased())
+            }
+        }
+
         if let first = trimmed.first, aliases[String(first)] != nil {
             guard let amount = Double(trimmed.dropFirst().trimmingCharacters(in: .whitespaces)) else {
                 return nil
@@ -46,6 +58,10 @@ struct CurrencyEvaluator: MacroEvaluating {
         guard let amount = Double(numberPart) else { return nil }
         return (amount, trimmed.dropFirst(numberPart.count).trimmingCharacters(in: .whitespaces))
     }
+
+    private static let leadingCurrencySymbols = [
+        "hk$", "nz$", "nt$", "a$", "c$", "s$", "r$", "zł", "$", "€", "£", "¥", "₹", "₩", "₽", "฿", "₪", "₱"
+    ]
 
     /// Resolves a currency token to a 3-letter code: through the alias table (names, symbols, short
     /// forms) first, then accepting any 3-letter code as-is (the rate table validates it downstream).

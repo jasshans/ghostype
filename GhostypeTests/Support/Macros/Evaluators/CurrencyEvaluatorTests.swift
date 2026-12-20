@@ -55,9 +55,14 @@ final class CurrencyEvaluatorTests: XCTestCase {
     }
 
     func test_multiCharacterSymbol_resolvesAsTrailingToken() {
-        // `c$` is a two-character alias, so it only resolves after the amount; the leading-symbol
-        // path inspects a single character.
+        // Existing suffix form remains valid as well as the supported leading-symbol forms.
         XCTAssertEqual(sut.evaluate("136 c$ to usd")?.insertionText, "$100.00")
+    }
+
+    func test_multiCharacterSymbolsAlsoResolveBeforeTheAmount() {
+        for query in ["c$136 to usd", "a$151 to usd", "hk$782 to usd", "r$505 to usd"] {
+            XCTAssertEqual(sut.evaluate(query)?.insertionText, "$100.00", query)
+        }
     }
 
     func test_ambiguousCurrencyWords_areDeliberatelyUnresolved() {

@@ -24,11 +24,11 @@ final class SuggestionInserter {
     var isComposingIMEActiveProvider: @MainActor () -> Bool = { false }
 
     /// In-flight state for the opt-in paste path. The user's real clipboard is snapshotted once and
-    /// restored after the paste lands. While a restore is pending, a second paste must NOT re-snapshot
-    /// (the pasteboard then holds OUR completion, which would leak back to the user), so overlapping
-    /// pastes coalesce onto this single saved clipboard and reschedule the one pending restore.
+    /// restored after the paste lands. Overlapping Ghostype pastes keep that snapshot unless the user
+    /// changes the clipboard between accepts, in which case the newer user clipboard becomes the one
+    /// to restore. Restore generations make cancelled work items harmless if they were already queued.
     private var pendingPasteboardRestore: DispatchWorkItem?
-    private var savedClipboardForRestore: [[NSPasteboard.PasteboardType: Data]]?
+    private var pasteboardRestoreState = PasteboardRestoreState<[[NSPasteboard.PasteboardType: Data]]>()
 
     /// Paste menu items located by `AXHelper.pasteMenuItem(forApplicationPID:)`, cached per app so
     /// repeat accepts skip the menu-bar walk. A cached item is validated by its `AXPress` result;
@@ -195,19 +195,17 @@ final class SuggestionInserter {
     /// ignores it.
     private func insertViaPaste(_ text: String) -> Bool {
         let pasteboard = NSPasteboard.general
-        // Snapshot the user's clipboard only when no restore is already pending. If one is (an
-        // overlapping paste), the pasteboard currently holds our previous completion, so re-snapshotting
-        // would save that and leak it back to the user; reuse the already-saved real clipboard.
-        if pendingPasteboardRestore == nil {
-            savedClipboardForRestore = Self.snapshotPasteboard(pasteboard)
-        }
-        let saved = savedClipboardForRestore ?? []
+        pendingPasteboardRestore?.cancel()
+        pendingPasteboardRestore = nil
+        let saved = pasteboardRestoreState.snapshotForPaste(
+            changeCount: pasteboard.changeCount,
+            captureCurrentSnapshot: { Self.snapshotPasteboard(pasteboard) }
+        )
 
         pasteboard.clearContents()
         guard pasteboard.setString(text, forType: .string) else {
-            pendingPasteboardRestore?.cancel()
             Self.restorePasteboard(saved, to: pasteboard)
-            clearPendingPasteboardRestore()
+            pasteboardRestoreState.abandon()
             return false
         }
         let expectedChangeCount = pasteboard.changeCount
@@ -232,9 +230,8 @@ final class SuggestionInserter {
             )
             guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: Self.vKeyCode, keyDown: true),
                   let keyUp = CGEvent(keyboardEventSource: source, virtualKey: Self.vKeyCode, keyDown: false) else {
-                pendingPasteboardRestore?.cancel()
                 Self.restorePasteboard(saved, to: pasteboard)
-                clearPendingPasteboardRestore()
+                pasteboardRestoreState.abandon()
                 return false
             }
             keyDown.flags = .maskCommand
@@ -247,16 +244,21 @@ final class SuggestionInserter {
             GhostypeLogger.suggestion.debug("Paste committed via synthetic Cmd-V (no Paste menu item found)")
         }
 
-        // Give the host time to service Cmd-V, then hand the clipboard back, but only if our completion
-        // is still the thing on it. If the user copied something during the window, `changeCount`
-        // advanced and we leave their new clipboard alone. An overlapping paste cancels this restore
-        // and reschedules one for the same saved clipboard.
-        pendingPasteboardRestore?.cancel()
+        // Give the host time to service Cmd-V, then hand the clipboard back only if our completion
+        // is still on it. If the user copied something after this accept, leave their copy alone.
+        // A later Ghostype paste invalidates this generation before scheduling its own restore.
+        let restoreGeneration = pasteboardRestoreState.didWritePasteboard(changeCount: expectedChangeCount)
         let restore = DispatchWorkItem { [weak self] in
-            if NSPasteboard.general.changeCount == expectedChangeCount {
+            guard let self else { return }
+            let shouldRestore = self.pasteboardRestoreState.shouldRestore(
+                generation: restoreGeneration,
+                changeCount: NSPasteboard.general.changeCount
+            )
+            guard self.pasteboardRestoreState.finish(generation: restoreGeneration) else { return }
+            if shouldRestore {
                 Self.restorePasteboard(saved, to: NSPasteboard.general)
             }
-            self?.clearPendingPasteboardRestore()
+            self.pendingPasteboardRestore = nil
         }
         pendingPasteboardRestore = restore
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteboardRestoreDelay, execute: restore)
@@ -285,13 +287,6 @@ final class SuggestionInserter {
         }
         cachedPasteMenuItems[pid] = item
         return true
-    }
-
-    /// Clears the in-flight paste-restore bookkeeping once a restore has run (or been abandoned on a
-    /// failure path), so the next paste snapshots the user's real clipboard afresh.
-    private func clearPendingPasteboardRestore() {
-        pendingPasteboardRestore = nil
-        savedClipboardForRestore = nil
     }
 
     /// Captures every representation of every pasteboard item so the user's clipboard can be restored

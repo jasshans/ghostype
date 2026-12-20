@@ -53,6 +53,41 @@ enum ScreenTextExtractionError: LocalizedError {
     }
 }
 
+/// Cheaply distinguishes a genuinely empty screenshot from text-bearing windows before invoking
+/// Vision. A uniform 16×16 sample cannot contain readable text; this also keeps white/blank pages
+/// from paying Vision's expensive cold-start cost just to return an empty result.
+nonisolated enum ScreenImageUniformity {
+    static func isUniform(_ image: CGImage, sampleDimension: Int = 32) -> Bool {
+        guard image.width > 0, image.height > 0, sampleDimension > 0 else { return true }
+        var pixels = [UInt8](repeating: 0, count: sampleDimension * sampleDimension * 4)
+        let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(
+                data: bytes.baseAddress,
+                width: sampleDimension,
+                height: sampleDimension,
+                bitsPerComponent: 8,
+                bytesPerRow: sampleDimension * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                return false
+            }
+            // Interpolate while shrinking so small text contributes to nearby sample pixels instead
+            // of disappearing between nearest-neighbor samples.
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: sampleDimension, height: sampleDimension))
+            return true
+        }
+        guard rendered else { return false }
+
+        let first = Array(pixels.prefix(4))
+        return stride(from: 4, to: pixels.count, by: 4).allSatisfy { index in
+            pixels[index] == first[0] && pixels[index + 1] == first[1]
+                && pixels[index + 2] == first[2] && pixels[index + 3] == first[3]
+        }
+    }
+}
+
 /// Runs blocking Vision OCR one pass at a time, process-wide, and bounds how long a caller waits.
 ///
 /// Why this exists: `VNImageRequestHandler.perform` blocks its thread until Vision returns, and
@@ -216,9 +251,11 @@ struct ScreenTextExtractor: ScreenTextExtracting {
     func extractText(from image: CGImage) async throws -> ExtractedScreenText {
         let startedAt = Date()
         // Resizing a full Retina window is CPU work too; do not do it on the caller's main actor.
-        let preparedImage = await Task.detached(priority: .utility) {
-            downsampledImageIfNeeded(image)
+        let preparation = await Task.detached(priority: .utility) {
+            let preparedImage = downsampledImageIfNeeded(image)
+            return (preparedImage, ScreenImageUniformity.isUniform(preparedImage))
         }.value
+        let preparedImage = preparation.0
         try Task.checkCancellation()
         let wasDownsampled = preparedImage.width != image.width || preparedImage.height != image.height
 
@@ -233,6 +270,11 @@ struct ScreenTextExtractor: ScreenTextExtracting {
                 "ocr-skipped-too-small input=\(image.width)x\(image.height) " +
                     "prepared=\(preparedImage.width)x\(preparedImage.height)"
             )
+            throw ScreenTextExtractionError.noRecognizedText
+        }
+
+        guard !preparation.1 else {
+            log("ocr-skipped-uniform-image input=\(image.width)x\(image.height)")
             throw ScreenTextExtractionError.noRecognizedText
         }
 
