@@ -71,7 +71,7 @@ final class ClipboardContextProviderTests: XCTestCase {
         XCTAssertEqual(makeProvider().currentContext(), "Image (PNG, 4x3 px)")
     }
 
-    /// The image is decoded once per copy, not on every prediction, and a new copy is re-read.
+    /// Metadata is summarized once per copy, not on every prediction, and a new copy is re-read.
     func test_imageSummaryIsReusedUntilTheClipboardChanges() throws {
         let provider = makeProvider()
         pasteboard.setData(try pngData(width: 4, height: 3), forType: .png)
@@ -84,6 +84,16 @@ final class ClipboardContextProviderTests: XCTestCase {
         pasteboard.clearContents()
         pasteboard.setData(try pngData(width: 8, height: 6), forType: .png)
         XCTAssertEqual(provider.currentContext(), "Image (PNG, 8x6 px)")
+    }
+
+    func test_imageFileSummaryUsesImageMetadata() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ghostype-image-context-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try pngData(width: 9, height: 5).write(to: url)
+        XCTAssertTrue(pasteboard.writeObjects([url as NSURL]))
+
+        XCTAssertEqual(makeProvider().currentContext(), "Image (PNG, 9x5 px): \(url.lastPathComponent)")
     }
 
     func test_textTakesPrecedenceOverAnImage() throws {

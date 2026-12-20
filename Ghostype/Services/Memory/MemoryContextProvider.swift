@@ -36,6 +36,19 @@ final class MemoryContextProvider: ObservableObject, SuggestionMemoryContextProv
     /// Personalization strength: sizes the vocabulary. Read per refresh so the slider takes
     /// effect without an app restart.
     private let strength: @MainActor () -> PersonalizationStrength
+    /// Loads a bounded vocabulary. Injected in tests to hold an older refresh until a newer one
+    /// has finished; production reads from the encrypted store on a utility task.
+    typealias VocabularyLoader = @Sendable (_ limit: Int, _ bundleIdentifier: String?) async -> [String]
+    private let loadVocabulary: VocabularyLoader
+
+    /// A refresh may finish after a later refresh. Separate generations let the newest global
+    /// load and each bundle's newest load win independently, while a strength change invalidates
+    /// every in-flight result that captured the previous phrase limit.
+    private var nextRefreshGeneration: UInt64 = 0
+    private var globalRefreshGeneration: UInt64 = 0
+    private var bundleRefreshGenerations: [String: UInt64] = [:]
+    private var phraseLimitGeneration: UInt64 = 0
+    private var activePhraseLimit: Int?
 
     @Published private(set) var cachedVocabulary: [String] = []
     /// Per-bundle vocabularies; `globalCacheKey` holds the cross-app aggregate.
@@ -46,11 +59,21 @@ final class MemoryContextProvider: ObservableObject, SuggestionMemoryContextProv
     init(
         store: PersistentMemoryStore,
         isEnabled: @escaping @MainActor () -> Bool,
-        strength: @escaping @MainActor () -> PersonalizationStrength
+        strength: @escaping @MainActor () -> PersonalizationStrength,
+        loadVocabulary: VocabularyLoader? = nil
     ) {
         self.store = store
         self.isEnabled = isEnabled
         self.strength = strength
+        if let loadVocabulary {
+            self.loadVocabulary = loadVocabulary
+        } else {
+            self.loadVocabulary = { [store] limit, bundleIdentifier in
+                await Task.detached(priority: .utility) { [store] in
+                    store.topPhrases(limit: limit, bundleId: bundleIdentifier).map(\.phrase)
+                }.value
+            }
+        }
     }
 
     /// Synchronous read for the request-building path. The coordinator calls this next to
@@ -64,7 +87,8 @@ final class MemoryContextProvider: ObservableObject, SuggestionMemoryContextProv
             // waits on SQLite; the global vocabulary answers until the app's own lands.
             Task { [weak self] in await self?.refresh(bundleIdentifier: bundleIdentifier) }
         }
-        return cachedVocabularies[key] ?? cachedVocabularies[Self.globalCacheKey] ?? []
+        let vocabulary = cachedVocabularies[key] ?? cachedVocabularies[Self.globalCacheKey] ?? []
+        return Array(vocabulary.prefix(strength().phraseLimit))
     }
 
     /// Legacy single-vocabulary read (global aggregate). Kept for call sites that don't know
@@ -85,20 +109,39 @@ final class MemoryContextProvider: ObservableObject, SuggestionMemoryContextProv
     func refresh(bundleIdentifier: String?) async {
         let key = Self.cacheKey(for: bundleIdentifier)
         let limit = strength().phraseLimit
-        async let globalPhrases: [String] = Task.detached(priority: .utility) { [store] in
-            store.topPhrases(limit: limit).map(\.phrase)
-        }.value
+
+        if activePhraseLimit != limit {
+            activePhraseLimit = limit
+            phraseLimitGeneration &+= 1
+        }
+        let capturedPhraseLimitGeneration = phraseLimitGeneration
+
+        nextRefreshGeneration &+= 1
+        let generation = nextRefreshGeneration
+        globalRefreshGeneration = generation
+        if key != Self.globalCacheKey {
+            bundleRefreshGenerations[key] = generation
+        }
+
+        async let globalPhrases = loadVocabulary(limit, nil)
         let bundlePhrases: [String]?
         if key == Self.globalCacheKey {
             bundlePhrases = nil
         } else {
-            bundlePhrases = await Task.detached(priority: .utility) { [store] in
-                store.topPhrases(limit: limit, bundleId: key).map(\.phrase)
-            }.value
+            bundlePhrases = await loadVocabulary(limit, key)
         }
         let global = await globalPhrases
-        cachedVocabularies[Self.globalCacheKey] = global
-        if let bundlePhrases {
+
+        // A setting change or a newer refresh can finish while the database work is suspended.
+        // Discard results from the old setting and only publish the newest request per cache key.
+        guard capturedPhraseLimitGeneration == phraseLimitGeneration else { return }
+        if globalRefreshGeneration == generation {
+            cachedVocabularies[Self.globalCacheKey] = global
+            // Keep the legacy published property pointed at the global vocabulary for any UI
+            // that still reads it.
+            cachedVocabulary = global
+        }
+        if let bundlePhrases, bundleRefreshGenerations[key] == generation {
             cachedVocabularies[key] = bundlePhrases
             // Bound the per-bundle cache: keep the global entry plus the most recently used
             // bundles. (Dictionary order is unstable, so evict arbitrary non-global, non-current
@@ -113,9 +156,6 @@ final class MemoryContextProvider: ObservableObject, SuggestionMemoryContextProv
                 }
             }
         }
-        // Keep the legacy published property pointed at the global vocabulary for any UI that
-        // still reads it.
-        cachedVocabulary = global
     }
 
     /// Re-reads whatever bundle was last requested (plus global). The `onDidPersist` hook calls
