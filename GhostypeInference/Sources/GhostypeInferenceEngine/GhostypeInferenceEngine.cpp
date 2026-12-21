@@ -118,6 +118,12 @@ struct SequenceState {
     size_t checkpoint_memory_bytes = 0;
     int checkpoint_position = 0;
     int last_restore_replayed_tokens = 0;
+    // The unmasked final logits row of the last prompt decode and the KV position it predicts.
+    // Typing inside a word usually leaves the healed prompt tokens unchanged; reseedPrompt then
+    // samples from this row instead of re-decoding the last prompt token (one full forward pass).
+    // Valid only while KV still holds exactly those prompt positions; -1 means none.
+    std::vector<float> prompt_end_logits;
+    int prompt_end_logits_position = -1;
     ghostype::TokenPrefix completion_prefix;
     bool single_line = false;
 
@@ -489,6 +495,49 @@ struct GhostypeInferenceEngine::Impl {
         return llama_vocab_is_eog(vocab, argmax) || argmax == llama_vocab_eos(vocab);
     }
 
+    // Called under decode_mutex right after a prompt decode, before any mask touches the row.
+    void rememberPromptEndLogits(SequenceState& seq) {
+        seq.prompt_end_logits_position = -1;
+        if (needs_prompt_checkpoint) return;
+        const float* logits = llama_get_logits_ith(shared_ctx, -1);
+        if (!logits) return;
+        seq.prompt_end_logits.assign(logits, logits + llama_vocab_n_tokens(vocab));
+        seq.prompt_end_logits_position = seq.kv_position_count;
+    }
+
+    // Samples the seed token from the context's last logits row (the prompt's final position).
+    // Called under decode_mutex by decodePrompt and reseedPrompt so both produce identical seeds.
+    EngineStatus seedFromPromptEnd(SequenceState& seq) {
+        // Reuse must produce the same sampler state as a fresh request. Discarded model text must
+        // never enter repetition history or advance this request's random stream. Only actual
+        // prompt tokens are accepted here; llama_sampler_sample accepts each generated token itself.
+        llama_sampler_reset(seq.sampler);
+        for (const llama_token token : seq.decoded_tokens) {
+            llama_sampler_accept(seq.sampler, token);
+        }
+
+        // First-token word-continuation constraint: when the caret is mid-word, mask new-word-start
+        // tokens for this seed only so the completion continues the current word instead of
+        // starting a new one. The flag clears after this single token.
+        const bool healing = !seq.completion_prefix.empty();
+        if (healing && !maskCompletionPrefix(seq, -1)) return EngineStatus::error;
+        if (!healing && seq.force_word_continuation) {
+            maskNewWordStarts(-1);
+            seq.force_word_continuation = false;
+        }
+
+        // Seed sample: take one token from the prompt's final logits row. The seed will be returned
+        // by the next sampleNext call as-is and feedback-decoded by the call after that.
+        llama_token seed = llama_sampler_sample(seq.sampler, shared_ctx, -1);
+        if (healing && !seq.completion_prefix.consume(tokenPiece(seed))) return EngineStatus::error;
+        seq.seed_token = seed;
+        seq.seed_logprob = seq.compute_logprob ? computeLogprob(-1, seed) : 0.0f;
+        seq.seed_argmax_is_eog = !healing && argmaxIsEOG(-1);
+        seq.has_seed_token = true;
+        seq.has_pending_input = false;
+        return EngineStatus::ok;
+    }
+
     void destroySequenceState() {
         std::lock_guard<std::mutex> lock(sequence_mutex);
         sequence.reset();
@@ -767,6 +816,8 @@ EngineStatus GhostypeInferenceEngine::decodePrompt(int32_t sequence_id,
     }
 
     std::unique_lock<std::mutex> lock(impl_->decode_mutex);
+    // Positions are about to change; only a completed decode records a new row.
+    seq->prompt_end_logits_position = -1;
 
     int batch_cap = impl_->batch_size;
     llama_batch batch = llama_batch_init(static_cast<int32_t>(batch_cap), 0, 1);
@@ -826,35 +877,28 @@ EngineStatus GhostypeInferenceEngine::decodePrompt(int32_t sequence_id,
     llama_batch_free(batch);
     seq->kv_position_count = total_end_position;
 
-    // Reuse must produce the same sampler state as a fresh request. Discarded model text must
-    // never enter repetition history or advance this request's random stream. Only actual prompt
-    // tokens are accepted here; llama_sampler_sample accepts each generated token itself.
-    llama_sampler_reset(seq->sampler);
-    for (const llama_token token : seq->decoded_tokens) {
-        llama_sampler_accept(seq->sampler, token);
+    impl_->rememberPromptEndLogits(*seq);
+    return impl_->seedFromPromptEnd(*seq);
+}
+
+EngineStatus GhostypeInferenceEngine::reseedPrompt(int32_t sequence_id) {
+    if (!impl_->model || !impl_->shared_ctx || impl_->needs_prompt_checkpoint) return EngineStatus::error;
+    SequenceState* seq = impl_->findSequence(sequence_id);
+    if (!seq || !seq->cache_valid || seq->has_seed_token || seq->has_pending_input) return EngineStatus::error;
+    // The row must predict exactly the position after the current KV, which trimKV restored.
+    if (seq->prompt_end_logits_position != seq->kv_position_count ||
+        seq->kv_position_count != static_cast<int>(seq->decoded_tokens.size())) return EngineStatus::error;
+    if (seq->cancelled.load(std::memory_order_acquire)) return EngineStatus::cancelled;
+
+    std::unique_lock<std::mutex> lock(impl_->decode_mutex);
+    // Everything downstream (masks, sampler, logprob, argmax) reads the context's last logits row,
+    // which still belongs to the last decode. Put the remembered prompt row back in its place.
+    float* logits = llama_get_logits_ith(impl_->shared_ctx, -1);
+    if (!logits || seq->prompt_end_logits.size() != static_cast<size_t>(llama_vocab_n_tokens(impl_->vocab))) {
+        return EngineStatus::error;
     }
-
-    // First-token word-continuation constraint: when the caret is mid-word, mask new-word-start
-    // tokens for this seed only so the completion continues the current word instead of starting
-    // a new one. The flag clears after this single token.
-    const bool healing = !seq->completion_prefix.empty();
-    if (healing && !impl_->maskCompletionPrefix(*seq, -1)) return EngineStatus::error;
-    if (!healing && seq->force_word_continuation) {
-        impl_->maskNewWordStarts(-1);
-        seq->force_word_continuation = false;
-    }
-
-    // Seed sample: take one token from the prompt's final logits row. The seed will be returned by
-    // the next sampleNext call as-is and feedback-decoded by the call after that.
-    llama_token seed = llama_sampler_sample(seq->sampler, impl_->shared_ctx, -1);
-    if (healing && !seq->completion_prefix.consume(impl_->tokenPiece(seed))) return EngineStatus::error;
-    seq->seed_token = seed;
-    seq->seed_logprob = seq->compute_logprob ? impl_->computeLogprob(-1, seed) : 0.0f;
-    seq->seed_argmax_is_eog = !healing && impl_->argmaxIsEOG(-1);
-    seq->has_seed_token = true;
-    seq->has_pending_input = false;
-
-    return EngineStatus::ok;
+    std::copy(seq->prompt_end_logits.begin(), seq->prompt_end_logits.end(), logits);
+    return impl_->seedFromPromptEnd(*seq);
 }
 
 // ---------------------------------------------------------------------------
@@ -1052,6 +1096,7 @@ bool GhostypeInferenceEngine::trimKV(int32_t sequence_id, int keep_positions) {
     }
 
     if (ok) {
+        if (keep_positions < seq->prompt_end_logits_position) seq->prompt_end_logits_position = -1;
         seq->kv_position_count = keep_positions;
         seq->decoded_tokens.resize(keep_positions);
         // Any seed/pending input is now stale (it would feedback-decode into

@@ -90,6 +90,12 @@ public:
                               const int32_t* tokens, int token_count,
                               int start_position);
 
+    // Re-samples the seed for an unchanged prompt without decoding: after trimKV back to the end
+    // of the last decoded prompt, reuses that decode's final logits row (masks, sampler and seed
+    // exactly as decodePrompt). Set the completion prefix and word-continuation flag first, as for
+    // decodePrompt. Returns error when no row is remembered for this position; decode instead.
+    EngineStatus reseedPrompt(int32_t sequence_id);
+
     // Sampling
     SampleResult sampleNext(int32_t sequence_id);
 

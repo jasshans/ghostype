@@ -131,6 +131,28 @@ final class LlamaRuntimeCoreIntegrationTests: XCTestCase {
         }
     }
 
+    /// An unchanged prompt (the usual case while typing inside a word, where healing drops the word
+    /// fragment) must re-sample from remembered logits without decoding, and match a cold run, both
+    /// for an identical request and for one that only extends the healed word.
+    func testUnchangedPromptReseedsWithoutDecodeAndMatchesFreshRequest() throws {
+        let core = try makeCore()
+        defer { core.shutdown() }
+        let prompt = "Hi Alex, thanks for sending the project update. I will review the schedule and send you my"
+        let cold = try core.generate(prompt: prompt, options: options)
+        let warm = try core.generate(prompt: prompt, options: options)
+        XCTAssertTrue(core.lastSkippedPromptDecode, "An identical prompt must not decode again")
+        XCTAssertEqual(warm.text, cold.text)
+
+        for (typed, next) in [(" feed", " feedb"), (" sched", " schedu")] {
+            core.resetPromptCache()
+            _ = try core.generate(prompt: prompt + typed, options: options)
+            let reused = try core.generate(prompt: prompt + next, options: options)
+            core.resetPromptCache()
+            let fresh = try core.generate(prompt: prompt + next, options: options)
+            XCTAssertEqual(reused.text, fresh.text, "Mid-word reuse changed the completion for: \(next)")
+        }
+    }
+
     /// "Remember recent fields": leaving field A for an unrelated field B and coming back must
     /// resume A's parked KV (only the typed delta decodes) and produce exactly the cold result.
     func testParkedFieldResumesWarmAndMatchesFreshRequest() throws {
