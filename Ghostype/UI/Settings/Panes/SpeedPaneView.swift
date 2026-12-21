@@ -10,6 +10,7 @@ struct SpeedPaneView: View {
 
     @AppStorage(SpeedSettings.stablePrefixWindowKey) private var stablePrefixWindow = true
     @AppStorage(SpeedSettings.shortContextKey) private var shortContext = false
+    @AppStorage(SpeedSettings.rememberRecentFieldsKey) private var rememberRecentFields = false
     @AppStorage(SpeedSettings.autoTuneKey) private var autoTune = true
     @AppStorage(SpeedSettings.lightFocusChecksKey) private var lightFocusChecks = true
     @AppStorage(SpeedSettings.lightScreenReadingKey) private var lightScreenReading = false
@@ -65,6 +66,18 @@ struct SpeedPaneView: View {
                     )
                 }
                 .settingsItem(.reuseContextBetweenKeystrokes)
+
+                Toggle(isOn: $rememberRecentFields) {
+                    SettingsRowLabel(
+                        title: "Remember recent fields",
+                        description: "Keep what the model already read in your last few fields, so switching back " +
+                            "to a chat, email or document suggests at once instead of re-reading it. Uses up to " +
+                            "\(ParkedPromptStore.defaultByteBudget / 1_048_576) MB of memory. Applies to Open " +
+                            "Source models.",
+                        systemImage: "rectangle.stack"
+                    )
+                }
+                .settingsItem(.rememberRecentFields)
 
                 Toggle(isOn: $autoTune) {
                     SettingsRowLabel(

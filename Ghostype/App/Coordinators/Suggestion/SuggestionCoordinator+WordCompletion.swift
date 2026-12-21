@@ -38,8 +38,7 @@ extension SuggestionCoordinator {
     func completionPresentation(
         text: String, context: FocusedInputContext, isFinal: Bool
     ) -> CompletionSeamGuard.PresentationDecision {
-        let references = completionReferenceWords(context: context)
-        let knownReferences = Set(references.map { $0.lowercased() })
+        let knownReferences = knownReferenceWords(context: context)
         return CompletionSeamGuard.presentation(
             precedingText: context.precedingText, completion: text, isFinal: isFinal,
             spellingAssessment: { word in
@@ -50,6 +49,19 @@ extension SuggestionCoordinator {
                 return assessment
             }
         )
+    }
+
+    /// `completionReferenceWords` lowercased, memoized for the current generation's field text.
+    private func knownReferenceWords(context: FocusedInputContext) -> Set<String> {
+        if let cached = suggestionStreamingState.referenceWords,
+           cached.precedingText == context.precedingText, cached.trailingText == context.trailingText {
+            return cached.words
+        }
+        let words = Set(completionReferenceWords(context: context).map { $0.lowercased() })
+        suggestionStreamingState.referenceWords = .init(
+            precedingText: context.precedingText, trailingText: context.trailingText, words: words
+        )
+        return words
     }
 
     func completionReferenceWords(context: FocusedInputContext) -> Set<String> {

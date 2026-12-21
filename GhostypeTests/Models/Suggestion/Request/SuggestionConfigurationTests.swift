@@ -117,6 +117,26 @@ final class SuggestionConfigurationTests: XCTestCase {
         XCTAssertFalse(tuner.shouldUseShortContext(current: false))
     }
 
+    /// The tuner holds its own decision: once slow latency turned short context on, a median in the
+    /// middle band keeps it on even though the manual toggle (the old "current") is off.
+    func test_autoTuner_decisionSticksInMiddleBandWithoutManualToggle() {
+        var tuner = LatencyAutoTuner()
+        XCTAssertNil(tuner.decision)
+        for latency in [900, 1000, 1100] { tuner.record(latencyMs: latency) }
+        XCTAssertEqual(tuner.decision, true)
+        for latency in [500, 500, 500, 500, 500] { tuner.record(latencyMs: latency) }
+        XCTAssertEqual(tuner.decision, true, "Middle-band median must not switch short context back off")
+        for _ in 0..<10 { tuner.record(latencyMs: 100) }
+        XCTAssertEqual(tuner.decision, false)
+
+        let defaults = UserDefaults(suiteName: "test-speed-auto-tune-sticky")!
+        defaults.removePersistentDomain(forName: "test-speed-auto-tune-sticky")
+        var slow = LatencyAutoTuner()
+        for latency in [900, 1000, 1100, 500, 500, 500, 500, 500] { slow.record(latencyMs: latency) }
+        let configuration = SpeedSettings.applied(to: .standard, defaults: defaults, autoTuner: slow)
+        XCTAssertLessThanOrEqual(configuration.maxPrefixCharacters, SpeedSettings.shortPrefixCharacters)
+    }
+
     func test_autoTuner_medianIgnoresOneSlowOutlier() {
         var tuner = LatencyAutoTuner()
         tuner.record(latencyMs: 150)

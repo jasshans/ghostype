@@ -90,11 +90,29 @@ public:
                               const int32_t* tokens, int token_count,
                               int start_position);
 
+    // Re-samples the seed for an unchanged prompt without decoding: after trimKV back to the end
+    // of the last decoded prompt, reuses that decode's final logits row (masks, sampler and seed
+    // exactly as decodePrompt). Set the completion prefix and word-continuation flag first, as for
+    // decodePrompt. Returns error when no row is remembered for this position; decode instead.
+    EngineStatus reseedPrompt(int32_t sequence_id);
+
     // Sampling
     SampleResult sampleNext(int32_t sequence_id);
 
     // KV cache management
     bool trimKV(int32_t sequence_id, int keep_positions);
+
+    // Parking: a full host copy of the live sequence's KV, so a field the user leaves can resume
+    // warm later instead of re-reading its whole prompt. Only plain-attention caches support it
+    // (recurrent/hybrid state rewinds through checkpoints instead); those report size 0.
+    // The sequence must hold exactly its decoded tokens (trimKV to the prompt first).
+    uint64_t sequenceSnapshotSize(int32_t sequence_id);
+    // Writes the snapshot into `out` (sized by sequenceSnapshotSize). Returns false on failure.
+    bool copySequenceSnapshot(int32_t sequence_id, uint8_t* out, uint64_t size);
+    // Loads a snapshot into a freshly created, empty sequence and records `tokens` as its decoded
+    // prompt, so trimKV/decodePrompt then continue from it. On false the caller must destroy it.
+    bool restoreSequenceSnapshot(int32_t sequence_id, const uint8_t* data, uint64_t size,
+                                 const int32_t* tokens, int token_count);
 
     // Constrains the FIRST token of the next generation on `sequence_id` to continue the current
     // word: tokens whose decoded text begins with whitespace are masked for that one token, then

@@ -286,7 +286,7 @@ final class LlamaSuggestionEngine {
         // The editing context moved on, so a warmup for the previous field's prompt is stale.
         inflightPrewarmTask?.cancel()
         inflightPrewarmTask = nil
-        runtimeManager.resetPromptCache()
+        await runtimeManager.resetPromptCache()
     }
 
     /// One shared mapping from a request to engine options so prewarm prefills decode under the
