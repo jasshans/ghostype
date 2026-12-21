@@ -39,6 +39,9 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     /// (0 after a fresh build). Diagnostics and tests read it to prove reuse actually happened;
     /// equal outputs alone cannot distinguish a reused cache from a silent rebuild.
     private(set) var lastReusedPromptTokens = 0
+    /// True when the most recent generate/prefill decoded no prompt token at all (unchanged prompt,
+    /// seed re-sampled from remembered logits). Tests read it to prove the shortcut ran.
+    private(set) var lastSkippedPromptDecode = false
     /// Memoized tokenization of the last prompt string (see `tokenize`). Guarded by
     /// `autocompleteLock`: `preparedPrompt`'s callers hold it, and `prepare()` clears it
     /// under the same lock when a new model loads.
@@ -692,6 +695,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         // A parked field that shares more of this prompt than the live sequence becomes the live
         // sequence; the ordinary reuse path below then decodes only what differs.
         resumeParkedSequenceIfBetter(preparation: preparation, options: options)
+        lastSkippedPromptDecode = false
         if autocompleteSequenceID >= 0,
            adoptSamplingIfNeeded(fingerprint, options: options) {
 
@@ -699,6 +703,10 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
 
             if confirmedCommonBytes > 0 {
                 let commonTokenPrefix = Self.commonPrefixCount(autocompletePromptTokens, promptTokens)
+                if commonTokenPrefix == promptTokens.count,
+                   let sequenceID = try reseedUnchangedPrompt(preparation: preparation, options: options) {
+                    return sequenceID
+                }
                 let reusableTokenCount = Self.reusableTokenCount(
                     commonTokenPrefix: commonTokenPrefix,
                     newPromptTokenCount: promptTokens.count
@@ -853,6 +861,36 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
                 "parked_tokens": .stringConvertible(entry.tokens.count)
             ]
         )
+    }
+
+    /// The prompt is token-for-token the one already in KV, as it usually is while typing inside a
+    /// word (token healing drops the word fragment, so only the replay bytes change). Instead of
+    /// trimming one token and decoding it again just to get its logits back (one full forward pass,
+    /// ~17 ms on a 2B model), the engine re-samples the seed from the remembered final logits row.
+    /// Returns nil when that row is unavailable; the caller then takes the ordinary reuse path.
+    /// Must be called while holding `autocompleteLock`.
+    private func reseedUnchangedPrompt(preparation: PreparedPrompt, options: LlamaGenerationOptions) throws -> Int32? {
+        let sequenceID = autocompleteSequenceID
+        let promptTokens = preparation.promptTokens
+        guard promptTokens.count > 1, engine.trimKV(sequenceID, Int32(promptTokens.count)) else { return nil }
+        engine.setForceWordContinuation(sequenceID, preparation.healingPrefix.isEmpty && options.forceWordContinuation)
+        setCompletionPrefix(preparation.healingPrefix, sequenceID: sequenceID)
+        engine.setComputeLogprob(sequenceID, options.confidenceFloor > -.infinity)
+        setAbortTarget(sequenceID)
+        switch engine.reseedPrompt(sequenceID) {
+        case .ok:
+            lastReusedPromptTokens = promptTokens.count
+            lastSkippedPromptDecode = true
+            GhostypeLogger.runtime.debug(
+                "KV prompt reseeded without decode",
+                metadata: ["reused_tokens": .stringConvertible(promptTokens.count)]
+            )
+            return sequenceID
+        case .cancelled:
+            throw CancellationError()
+        default:
+            return nil
+        }
     }
 
     /// Brings the live sequence's sampler in line with this request without touching its KV.
