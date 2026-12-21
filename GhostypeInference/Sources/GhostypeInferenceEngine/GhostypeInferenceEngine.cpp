@@ -1066,6 +1066,46 @@ bool GhostypeInferenceEngine::trimKV(int32_t sequence_id, int keep_positions) {
     return ok;
 }
 
+uint64_t GhostypeInferenceEngine::sequenceSnapshotSize(int32_t sequence_id) {
+    if (!impl_ || !impl_->shared_ctx || impl_->needs_prompt_checkpoint) return 0;
+    SequenceState* seq = impl_->findSequence(sequence_id);
+    if (!seq || !seq->cache_valid || seq->kv_position_count <= 0 ||
+        seq->kv_position_count != static_cast<int>(seq->decoded_tokens.size())) return 0;
+    std::lock_guard<std::mutex> lock(impl_->decode_mutex);
+    return llama_state_seq_get_size(impl_->shared_ctx, Impl::SEQUENCE_ID);
+}
+
+bool GhostypeInferenceEngine::copySequenceSnapshot(int32_t sequence_id, uint8_t* out, uint64_t size) {
+    if (!impl_ || !impl_->shared_ctx || impl_->needs_prompt_checkpoint || !out || size == 0) return false;
+    SequenceState* seq = impl_->findSequence(sequence_id);
+    if (!seq || !seq->cache_valid) return false;
+    std::lock_guard<std::mutex> lock(impl_->decode_mutex);
+    return llama_state_seq_get_data(impl_->shared_ctx, out, size, Impl::SEQUENCE_ID) == size;
+}
+
+bool GhostypeInferenceEngine::restoreSequenceSnapshot(int32_t sequence_id, const uint8_t* data,
+                                                      uint64_t size, const int32_t* tokens,
+                                                      int token_count) {
+    if (!impl_ || !impl_->shared_ctx || impl_->needs_prompt_checkpoint) return false;
+    if (!data || size == 0 || !tokens || token_count <= 0) return false;
+    SequenceState* seq = impl_->findSequence(sequence_id);
+    // Only an untouched sequence: its slot holds no cells the snapshot could collide with.
+    if (!seq || !seq->cache_valid || seq->kv_position_count != 0 || !seq->decoded_tokens.empty()) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(impl_->decode_mutex);
+    if (llama_state_seq_set_data(impl_->shared_ctx, data, size, Impl::SEQUENCE_ID) != size) {
+        // llama clears the destination on a failed load, but the caller destroys it regardless.
+        seq->cache_valid = false;
+        return false;
+    }
+    seq->decoded_tokens.assign(tokens, tokens + token_count);
+    seq->kv_position_count = token_count;
+    seq->has_seed_token = false;
+    seq->has_pending_input = false;
+    return true;
+}
+
 void GhostypeInferenceEngine::setForceWordContinuation(int32_t sequence_id, bool enabled) {
     if (!impl_) return;
     SequenceState* seq = impl_->findSequence(sequence_id);

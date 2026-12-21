@@ -131,6 +131,32 @@ final class LlamaRuntimeCoreIntegrationTests: XCTestCase {
         }
     }
 
+    /// "Remember recent fields": leaving field A for an unrelated field B and coming back must
+    /// resume A's parked KV (only the typed delta decodes) and produce exactly the cold result.
+    func testParkedFieldResumesWarmAndMatchesFreshRequest() throws {
+        let core = try makeCore()
+        defer { core.shutdown() }
+        core.isParkingEnabled = { true }
+        let fieldA = "Hi Alex, thanks for sending the project update yesterday afternoon. I went through the " +
+            "budget, the hiring plan and the revised launch timeline, and overall it looks solid. I will " +
+            "review the schedule with the team on Monday and send you my"
+        let fieldB = "Grocery list for the weekend: eggs, oat milk, two lemons, basil, parmesan, sourdough bread, " +
+            "coffee beans, dark chocolate, and something for"
+
+        _ = try core.generate(prompt: fieldA, options: options)
+        core.resetPromptCache()
+        _ = try core.generate(prompt: fieldB, options: options)
+        core.resetPromptCache()
+        let resumed = try core.generate(prompt: fieldA + " notes", options: options)
+        XCTAssertGreaterThan(core.lastReusedPromptTokens, 32, "Field A's prompt must come back from the parked pool")
+
+        core.isParkingEnabled = { false }
+        core.resetPromptCache()
+        let fresh = try core.generate(prompt: fieldA + " notes", options: options)
+        XCTAssertEqual(core.lastReusedPromptTokens, 0)
+        XCTAssertEqual(resumed.text, fresh.text, "A resumed snapshot changed the completion")
+    }
+
     func testOverBudgetPromptKeepsCaretPrefixAndReusesItUntilNextTrimChunk() throws {
         let core = try makeCore()
         defer { core.shutdown() }

@@ -243,6 +243,14 @@ enum SpeedSettings {
         defaults.object(forKey: quantizedKVCacheKey) as? Bool ?? false
     }
 
+    static let rememberRecentFieldsKey = "ghostypeSpeedRememberRecentFields"
+
+    /// Default OFF: parked fields cost host memory (see `ParkedPromptStore.defaultByteBudget`).
+    /// Read by `LlamaRuntimeCore` off the main actor whenever it parks or resumes a field.
+    nonisolated static func isRememberRecentFieldsEnabled(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: rememberRecentFieldsKey) as? Bool ?? false
+    }
+
     /// Default ON: keystrokes already force a focus read, so the timer only has to catch clicks
     /// and app switches quickly while a suggestion is on screen.
     nonisolated static func isLightFocusChecksEnabled(_ defaults: UserDefaults) -> Bool {
@@ -319,7 +327,7 @@ enum SpeedSettings {
         let shortContext: Bool
         if isAutoTuneEnabled(defaults), let autoTuner {
             // Auto-tune overrides the manual toggle: the measured latency decides.
-            shortContext = autoTuner.shouldUseShortContext(current: isShortContextEnabled(defaults))
+            shortContext = autoTuner.decision ?? isShortContextEnabled(defaults)
         } else {
             shortContext = isShortContextEnabled(defaults)
         }
@@ -350,11 +358,16 @@ struct LatencyAutoTuner {
     static let maxSamples = 20
 
     private var samples: [Int] = []
+    /// The tuner's own last decision, nil until it has enough samples. Hysteresis must compare
+    /// against this, not the manual toggle: with the toggle as "current", a median between the two
+    /// thresholds switched short context straight back off, and every flip re-read the whole prompt.
+    private(set) var decision: Bool?
 
     /// Records a completed request's latency in milliseconds.
     mutating func record(latencyMs: Int) {
         samples.append(latencyMs)
         if samples.count > Self.maxSamples { samples.removeFirst(samples.count - Self.maxSamples) }
+        if samples.count >= 3 { decision = shouldUseShortContext(current: decision ?? false) }
     }
 
     /// Median latency of recent requests, nil when no samples yet.
