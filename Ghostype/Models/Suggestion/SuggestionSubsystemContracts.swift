@@ -196,7 +196,9 @@ protocol LlamaRuntimeGenerating: AnyObject {
         options: LlamaGenerationOptions,
         onPartialRawText: (@Sendable (String) -> Void)?
     ) async throws -> LlamaGenerationOutput
-    func resetPromptCache()
+    /// Async so the cache lock (held by an in-flight prompt batch) is never waited on from the
+    /// main actor. Synchronous test doubles still satisfy it.
+    func resetPromptCache() async
     /// Decodes `prompt` into the native prompt cache without sampling any tokens, so the next
     /// `generate` whose prompt extends this one only decodes the typed delta. Best-effort warmup:
     /// callers treat failures as "no cache primed", never as a user-facing error.

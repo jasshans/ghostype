@@ -44,6 +44,11 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     /// under the same lock when a new model loads.
     private var lastTokenizedPrompt: String?
     private var lastTokenizedTokens: [Int32] = []
+    /// Snapshots of recently left prompts ("Remember recent fields" in Speed). Guarded by
+    /// `autocompleteLock`; emptied on model unload because a snapshot only fits its own model.
+    private var parkedPrompts = ParkedPromptStore()
+    /// Injectable so tests can turn parking on without touching the user's defaults.
+    var isParkingEnabled: @Sendable () -> Bool = { SpeedSettings.isRememberRecentFieldsEnabled(.standard) }
 
     /// The sequence the in-flight autocomplete operation is decoding into, published for
     /// `abortInFlightGeneration` to target from the canceller's thread. Guarded by its own lock
@@ -574,11 +579,26 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     // MARK: - Cache and lifecycle
 
     /// Drops the reusable autocomplete sequence while keeping the loaded model alive.
+    ///
+    /// With "Remember recent fields" on, the sequence is kept instead: reuse is decided from the
+    /// token prefix alone, so the next field's prompt reuses whatever it shares and, when it
+    /// shares nothing, `obtainAutocompleteSequence` parks the old prompt. That moves the snapshot
+    /// copy off this call, which the manager makes on the main actor at every field switch.
     func resetPromptCache() {
         autocompleteLock.lock()
         defer { autocompleteLock.unlock() }
 
-        discardAutocompleteSequence()
+        if isParkingEnabled() {
+            // The field changed: rearm the sequence after `abortActiveOperation`'s cancel. A failed
+            // trim means the KV is uncertain, so drop it exactly as with the setting off.
+            if autocompleteSequenceID >= 0,
+               !engine.trimKV(autocompleteSequenceID, Int32(autocompletePromptTokens.count)) {
+                discardAutocompleteSequence()
+            }
+        } else {
+            parkedPrompts.removeAll()
+            discardAutocompleteSequence()
+        }
         abortTargetLock.lock()
         abortAllRequested = false
         abortTargetLock.unlock()
@@ -632,7 +652,14 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         }
         lifecycleCondition.unlock()
 
-        resetPromptCache()
+        // Not `resetPromptCache`, which may keep the sequence: nothing outlives the model.
+        autocompleteLock.lock()
+        discardAutocompleteSequence()
+        parkedPrompts.removeAll()
+        autocompleteLock.unlock()
+        abortTargetLock.lock()
+        abortAllRequested = false
+        abortTargetLock.unlock()
         engine.unloadModel()
         preparedRuntime = nil
         GhostypeLogger.runtime.info("Runtime shutdown complete")
@@ -662,6 +689,9 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         let promptBytes = preparation.promptBytes
         let fingerprint = preparation.fingerprint
         let healingPrefix = preparation.healingPrefix
+        // A parked field that shares more of this prompt than the live sequence becomes the live
+        // sequence; the ordinary reuse path below then decodes only what differs.
+        resumeParkedSequenceIfBetter(preparation: preparation, options: options)
         if autocompleteSequenceID >= 0,
            adoptSamplingIfNeeded(fingerprint, options: options) {
 
@@ -735,10 +765,94 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         }
 
         if autocompleteSequenceID >= 0 {
+            // Nothing reusable for this prompt (often a field change the coordinator did not see
+            // as one): keep the old prompt for a later return instead of losing it.
+            parkLiveSequenceIfEnabled()
             engine.destroySequence(autocompleteSequenceID)
             autocompleteSequenceID = -1
         }
         return try buildFreshSequence(promptTokens: promptTokens, healingPrefix: healingPrefix, options: options)
+    }
+
+    // MARK: - Private: parked fields ("Remember recent fields")
+
+    /// Copies the live sequence's prompt KV into `parkedPrompts`. Must be called with
+    /// `autocompleteLock` held, before the sequence is destroyed. Best-effort: any failure just
+    /// means that field resumes cold, exactly as with the setting off.
+    private func parkLiveSequenceIfEnabled() {
+        guard isParkingEnabled() else {
+            parkedPrompts.removeAll()
+            return
+        }
+        let promptTokens = autocompletePromptTokens
+        guard autocompleteSequenceID >= 0,
+              promptTokens.count >= ParkedPromptStore.minimumUsefulPrefixTokens,
+              // Drops the generated tail so the snapshot holds exactly the described prompt.
+              engine.trimKV(autocompleteSequenceID, Int32(promptTokens.count)) else { return }
+        let size = engine.sequenceSnapshotSize(autocompleteSequenceID)
+        guard size > 0, size <= UInt64(parkedPrompts.byteBudget) else { return }
+        let sequenceID = autocompleteSequenceID
+        let state = [UInt8](unsafeUninitializedCapacity: Int(size)) { buffer, initializedCount in
+            let copied = buffer.baseAddress.map { engine.copySequenceSnapshot(sequenceID, $0, size) } ?? false
+            initializedCount = copied ? Int(size) : 0
+        }
+        guard !state.isEmpty else { return }
+        parkedPrompts.park(.init(tokens: promptTokens, promptBytes: autocompletePromptBytes, state: state))
+        GhostypeLogger.runtime.debug(
+            "Parked prompt",
+            metadata: [
+                "tokens": .stringConvertible(promptTokens.count),
+                "bytes": .stringConvertible(state.count),
+                "parked_fields": .stringConvertible(parkedPrompts.entries.count)
+            ]
+        )
+    }
+
+    /// Makes the best-matching parked prompt the live sequence when it shares more of `preparation`
+    /// than the live one does. Must be called with `autocompleteLock` held.
+    private func resumeParkedSequenceIfBetter(preparation: PreparedPrompt, options: LlamaGenerationOptions) {
+        guard !parkedPrompts.isEmpty else { return }
+        guard isParkingEnabled() else {
+            parkedPrompts.removeAll()
+            return
+        }
+        let liveCommon = autocompleteSequenceID >= 0
+            ? Self.commonPrefixCount(autocompletePromptTokens, preparation.promptTokens)
+            : 0
+        // Swapping costs two snapshot copies, so the parked prompt must win by a real margin.
+        guard let match = parkedPrompts.takeBestMatch(
+            for: preparation.promptTokens,
+            minimumCommonTokens: liveCommon + ParkedPromptStore.minimumUsefulPrefixTokens
+        ) else { return }
+
+        if autocompleteSequenceID >= 0 {
+            parkLiveSequenceIfEnabled()
+            discardAutocompleteSequence()
+        }
+        let entry = match.entry
+        let sequenceID = engine.createSequence(Self.samplingConfig(from: options))
+        guard sequenceID >= 0 else { return }
+        var tokens = entry.tokens
+        let restored = entry.state.withUnsafeBufferPointer { state in
+            engine.restoreSequenceSnapshot(
+                sequenceID, state.baseAddress, UInt64(state.count), &tokens, Int32(tokens.count)
+            )
+        }
+        guard restored else {
+            engine.destroySequence(sequenceID)
+            return
+        }
+        autocompleteSequenceID = sequenceID
+        autocompletePromptTokens = entry.tokens
+        autocompletePromptBytes = entry.promptBytes
+        autocompleteSamplingFingerprint = preparation.fingerprint
+        GhostypeLogger.runtime.debug(
+            "Resumed parked prompt",
+            metadata: [
+                "common_tokens": .stringConvertible(match.commonTokens),
+                "parked_tokens": .stringConvertible(entry.tokens.count)
+            ]
+        )
     }
 
     /// Brings the live sequence's sampler in line with this request without touching its KV.

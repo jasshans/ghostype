@@ -23,6 +23,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
     case predictAheadWhileTyping
     // Speed
     case reuseContextBetweenKeystrokes
+    case rememberRecentFields
     case adaptSpeedToMac
     case shorterContext
     case lightFocusChecks
@@ -132,6 +133,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .allowMultiLine: return "Allow Multi-line Suggestions"
         case .predictAheadWhileTyping: return "Predict Ahead While Typing"
         case .reuseContextBetweenKeystrokes: return "Reuse Context Between Keystrokes"
+        case .rememberRecentFields: return "Remember Recent Fields"
         case .adaptSpeedToMac: return "Adapt Speed to Your Mac"
         case .shorterContext: return "Shorter Context"
         case .lightFocusChecks: return "Light Focus Checks"
@@ -232,6 +234,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .allowMultiLine: return "text.alignleft"
         case .predictAheadWhileTyping: return "bolt.horizontal.circle"
         case .reuseContextBetweenKeystrokes: return "memorychip"
+        case .rememberRecentFields: return "rectangle.stack"
         case .adaptSpeedToMac: return "gauge.with.dots.needle.33percent"
         case .shorterContext: return "text.badge.minus"
         case .lightFocusChecks: return "battery.75percent"
@@ -327,7 +330,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         #if DEBUG
         case .developmentDebugOverlays: return .general
         #endif
-        case .reuseContextBetweenKeystrokes, .adaptSpeedToMac, .shorterContext,
+        case .reuseContextBetweenKeystrokes, .rememberRecentFields, .adaptSpeedToMac, .shorterContext,
              .lightFocusChecks, .hostTextCheckInterval, .lightScreenReading,
              .learnAppAcceptance:
             return .speed
@@ -379,6 +382,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .allowMultiLine: return "Allow continuations that span more than one line."
         case .predictAheadWhileTyping: return "Keep on-device predictions ready through matching typing for a faster pause."
         case .reuseContextBetweenKeystrokes: return "Keep the text window steady so the model only reads your new letters."
+        case .rememberRecentFields: return "Keep the last few fields ready so switching back suggests at once."
         case .adaptSpeedToMac: return "Switch shorter context on or off automatically from measured suggestion speed."
         case .shorterContext: return "Read less text before the caret for a faster first suggestion."
         case .lightFocusChecks: return "Check the focused field quickly only while a suggestion shows."
@@ -506,6 +510,8 @@ enum SettingsItem: String, CaseIterable, Identifiable {
             return ["synonym", "synonyms", "thesaurus", "replace", "word", "selection", "select", "alternative"]
         case .reuseContextBetweenKeystrokes:
             return ["speed", "fast", "faster", "cache", "kv", "reuse", "latency", "prefill", "context"]
+        case .rememberRecentFields:
+            return ["speed", "fast", "switch", "field", "app", "cache", "kv", "remember", "memory", "warm"]
         case .adaptSpeedToMac:
             return ["speed", "adapt", "auto", "automatic", "tune", "latency", "slow", "fast", "mac"]
         case .shorterContext:

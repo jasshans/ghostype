@@ -205,11 +205,14 @@ final class LlamaRuntimeManager: ObservableObject {
     }
 
     /// Clears the native prompt KV cache without unloading the model.
-    func resetPromptCache() {
+    func resetPromptCache() async {
         // The editing context changed, so in-flight work is never reused: stop it first, or the
         // reset (which needs the cache lock) would wait out a whole stale prompt decode.
         core.abortActiveOperation()
-        core.resetPromptCache()
+        // The abort lands between prompt batches, so the lock can still be held for one batch
+        // (100-300 ms cold): wait for it off the main actor. Callers await this as their barrier.
+        let core = self.core
+        await Task.detached(priority: .userInitiated) { core.resetPromptCache() }.value
     }
 
     /// Decodes `prompt` into the native prompt cache without sampling (the llama half of
