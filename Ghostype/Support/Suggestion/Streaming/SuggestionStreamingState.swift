@@ -19,6 +19,16 @@ struct SuggestionStreamingState {
     /// Spell decisions are memoized per exact word, including the assembled caret word. A growing
     /// partial never reuses the verdict for different letters, unlike a single allowed/suppressed flag.
     var spellingAssessments: [String: CompletionSeamGuard.SpellingAssessment] = [:]
+    /// Lowercased reference words for the field text they were built from. Building them splits up
+    /// to ~7k characters and re-reads the personal dictionary, and every streamed partial asks for
+    /// them on the main actor; within one generation the field text rarely changes.
+    var referenceWords: ReferenceWords?
+
+    struct ReferenceWords {
+        let precedingText: String
+        let trailingText: String
+        let words: Set<String>
+    }
 
     /// Starts a new stream without clearing an already-enqueued drain callback.
     ///
@@ -28,6 +38,7 @@ struct SuggestionStreamingState {
     mutating func beginGeneration() {
         isFinalized = false
         spellingAssessments.removeAll()
+        referenceWords = nil
         renderedText = nil
         pendingPartial = nil
     }
@@ -85,6 +96,7 @@ struct SuggestionStreamingState {
     mutating func clearSession() {
         finishGeneration()
         spellingAssessments.removeAll()
+        referenceWords = nil
         renderedText = nil
         pendingPartial = nil
     }
