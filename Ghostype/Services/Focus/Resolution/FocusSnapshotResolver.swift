@@ -38,6 +38,7 @@ struct FocusSnapshotResolver {
     /// Same lifetime trick for the Branch 2.5 static-text-run walk: collected run frames are
     /// reused across polls of one field instead of re-walking up to ~300 nodes per tick.
     private let staticRunWalkThrottle = StaticTextRunWalkThrottle()
+    private let unsupportedFocusThrottle = UnsupportedFocusThrottle()
 
     /// Session-scoped caches for AX reads that are invariant while focus stays in one field.
     /// Secure-field verdicts gate whether Ghostype operates at all, so they are scoped to the
@@ -163,24 +164,20 @@ struct FocusSnapshotResolver {
         // apps we additionally search descendants for the editable node.
         let deepDescendants = BrowserAppDetector.needsWebAccessibilityPriming(
             bundleIdentifier: bundleIdentifier)
-        let candidateResolution = resolveCandidate(
-            around: FocusedElementReading(
-                element: focusedElement,
-                role: focusedRole,
-                subrole: focusedSubrole
-            ),
+        let search = searchCandidate(
+            around: FocusedElementReading(element: focusedElement, role: focusedRole, subrole: focusedSubrole),
             bundleIdentifier: bundleIdentifier,
             deepDescendants: deepDescendants,
+            focusedElementIdentifier: focusedElementIdentifier,
             focusChangeSequence: focusChangeSequence
         )
-        let resolution = candidateResolution.resolution
 
-        guard let resolvedCandidate = candidateResolution.resolvedCandidate else {
-            GhostypeLogger.focus.trace("Focus unsupported in \(applicationName): \(resolution.unsupportedReason)")
+        guard let resolvedCandidate = search.candidate else {
+            GhostypeLogger.focus.trace("Focus unsupported in \(applicationName): \(search.unsupportedReason)")
             return FocusSnapshot(
                 applicationName: applicationName,
                 bundleIdentifier: bundleIdentifier,
-                capability: .unsupported(resolution.unsupportedReason),
+                capability: .unsupported(search.unsupportedReason),
                 context: nil
             )
         }
@@ -741,6 +738,41 @@ struct FocusSnapshotResolver {
     /// Candidate enumeration is staged the same way: the focused node and ancestors are checked
     /// before any child reads, and the bounded Chromium descendant BFS runs only when these nearby
     /// candidates and their useful children fail to resolve.
+    /// `resolveCandidate`, except a Chromium page focus whose deep search just came up empty and slow
+    /// is answered from `UnsupportedFocusThrottle` instead of searching again.
+    private func searchCandidate(
+        around focusedReading: FocusedElementReading,
+        bundleIdentifier: String,
+        deepDescendants: Bool,
+        focusedElementIdentifier: String,
+        focusChangeSequence: UInt64
+    ) -> (candidate: AXFocusCandidate?, unsupportedReason: String) {
+        let start = uptime()
+        if deepDescendants, let reason = unsupportedFocusThrottle.cachedUnsupportedReason(
+            elementIdentifier: focusedElementIdentifier, focusChangeSequence: focusChangeSequence, now: start
+        ) {
+            return (nil, reason)
+        }
+        let found = resolveCandidate(
+            around: focusedReading,
+            bundleIdentifier: bundleIdentifier,
+            deepDescendants: deepDescendants,
+            focusChangeSequence: focusChangeSequence
+        )
+        let reason = found.resolution.unsupportedReason
+        if deepDescendants {
+            let now = uptime()
+            unsupportedFocusThrottle.record(
+                elementIdentifier: focusedElementIdentifier,
+                focusChangeSequence: focusChangeSequence,
+                unsupportedReason: found.resolvedCandidate == nil ? reason : nil,
+                searchSeconds: now - start,
+                now: now
+            )
+        }
+        return (found.resolvedCandidate, reason)
+    }
+
     private func resolveCandidate(
         around focusedReading: FocusedElementReading,
         bundleIdentifier: String,
