@@ -424,9 +424,12 @@ final class TypingHistoryStore: ObservableObject, SuggestionHistoryProviding {
             // means the user kept typing rather than pasting or replacing text, so the added
             // words are genuinely theirs. This feeds MemoryRecorder.recordTyped and is what
             // breaks the cold-start trap.
-            let baseline = recentRecordings[finished.fieldKey]?.rawText ?? finished.initialText
+            // Another record in the same field (the last chat message) is no baseline for this one.
+            let recent = recentRecordings[finished.fieldKey]
+            let baseline = recent?.recordID == finished.recordID ? recent?.rawText ?? "" : finished.initialText
             if finished.rawText.hasPrefix(baseline) {
-                let added = String(finished.rawText.dropFirst(baseline.count))
+                // Suggestion memory outlives this process like history does: no secrets there either.
+                let added = TypingHistoryScrubber.scrub(String(finished.rawText.dropFirst(baseline.count)))
                 if added.count >= Self.minimumTypedLearningCharacters {
                     onDidFinishRecording?(added, finished.bundleIdentifier)
                 }

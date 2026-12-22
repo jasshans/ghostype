@@ -19,6 +19,7 @@ final class RuntimeBootstrapModel: ObservableObject {
     private let userDefaults: UserDefaults
     private var cancellables = Set<AnyCancellable>()
     private var runtimeTask: Task<Void, Never>?
+    private var runtimeTaskID = 0
 
     /// Called immediately before the runtime begins switching models so suggestion state can reset.
     var onWillReloadModel: (() -> Void)?
@@ -75,22 +76,28 @@ final class RuntimeBootstrapModel: ObservableObject {
             return
         }
 
-        // A Task lets us call async startup from non-async app lifecycle methods.
-        runtimeTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
-
-            defer {
-                self.runtimeTask = nil
-            }
-
+        runRuntimeTask { [runtimeManager] in
             do {
-                try await self.runtimeManager.prepare()
+                try await runtimeManager.prepare()
             } catch {
                 GhostypeLogger.runtime.error("Runtime startup failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// Runs runtime work as the current task, replacing any earlier one. A replaced task that ends
+    /// late must not clear its successor.
+    @discardableResult
+    private func runRuntimeTask(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        runtimeTaskID &+= 1
+        let id = runtimeTaskID
+        runtimeTask?.cancel()
+        let task = Task { [weak self] in
+            await work()
+            if self?.runtimeTaskID == id { self?.runtimeTask = nil }
+        }
+        runtimeTask = task
+        return task
     }
 
     /// Persists the user's chosen model and reloads the existing runtime manager in place.
@@ -100,11 +107,11 @@ final class RuntimeBootstrapModel: ObservableObject {
             return
         }
 
-        if selectedModelFilename == filename, case .ready = state {
-            return
-        }
-
-        guard runtimeTask == nil else {
+        // `modelFilePath` names the model that is loaded or loading, which `selectModelWithoutLoading`
+        // can leave behind the selection.
+        let isLoadedOrLoading = diagnostics.modelFilePath.map { ($0 as NSString).lastPathComponent } == filename
+            && (state.isReady || runtimeTask != nil)
+        if selectedModelFilename == filename, isLoadedOrLoading {
             return
         }
 
@@ -112,23 +119,13 @@ final class RuntimeBootstrapModel: ObservableObject {
         persistSelectedModelFilename(filename)
         onWillReloadModel?()
 
-        runtimeTask = Task { [weak self] in
-            guard let self else {
-                return
-            }
-
-            defer {
-                self.runtimeTask = nil
-            }
-
+        await runRuntimeTask { [runtimeManager] in
             do {
-                try await self.runtimeManager.selectModel(filename: filename)
+                try await runtimeManager.selectModel(filename: filename)
             } catch {
                 GhostypeLogger.runtime.error("Runtime model switch failed: \(error.localizedDescription)")
             }
-        }
-
-        await runtimeTask?.value
+        }.value
     }
 
     /// Persists the user's chosen model without loading it. `selectModel` would load the GGUF right

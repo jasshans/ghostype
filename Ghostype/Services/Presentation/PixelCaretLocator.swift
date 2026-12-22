@@ -170,6 +170,8 @@ final class PixelCaretLocator {
     private var latestCaptureOrder: [String] = []
     private var inFlight: [String: [@MainActor (Measurement?) -> Void]] = [:]
     private var shareableContent: SCShareableContent?
+    /// The display arrangement `shareableContent` describes; it is refetched when that changes.
+    private var displayArrangement: [String] = []
 
     // Xcode 26.0-26.3 emits an isolated deinit for a stored-property @MainActor class whose
     // teardown double-frees when a test-scoped instance deallocates ("pointer being freed was not
@@ -191,7 +193,8 @@ final class PixelCaretLocator {
     /// True when this request already failed once; callers then take their fallback immediately
     /// instead of holding a presentation for a capture that will not help.
     func hasFailed(_ request: Request) -> Bool {
-        failures.contains(request.cacheKey)
+        forgetRearrangedDisplays()
+        return failures.contains(request.cacheKey)
     }
 
     /// The caret for a paragraph typed further since the run's latest capture, without a new
@@ -715,10 +718,9 @@ final class PixelCaretLocator {
 
     private func capture(_ requested: CGRect) async throws -> (Captured, CGRect) {
         let content = try await currentShareableContent()
-        let desktop = NSScreen.screens.map(\.frame).reduce(into: CGRect.null) { $0 = $0.union($1) }
         let scale = NSScreen.screens.first { $0.frame.contains(CGPoint(x: requested.midX, y: requested.midY)) }?.backingScaleFactor ?? 2
         let region = HostBaselineCalibrator.snappedToPixels(requested, scale: scale)
-        let regionCG = CGRect(x: region.minX, y: desktop.maxY - region.maxY, width: region.width, height: region.height)
+        let regionCG = DisplayCoordinateConverter.flipped(region, primaryDisplayHeight: NSScreen.primaryDisplayHeight)
         guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: regionCG.midX, y: regionCG.midY)) }) else {
             throw LocatorError.noDisplay
         }
@@ -745,8 +747,17 @@ final class PixelCaretLocator {
         return (Captured(bitmap: bitmap, scale: CGFloat(image.height) / region.height), region)
     }
 
+    /// A read that failed on the old arrangement may work on the new one.
+    private func forgetRearrangedDisplays() {
+        guard shareableContent != nil, displayArrangement != NSScreen.arrangement else { return }
+        shareableContent = nil
+        failures.removeAll()
+    }
+
     private func currentShareableContent() async throws -> SCShareableContent {
+        forgetRearrangedDisplays()
         if let shareableContent { return shareableContent }
+        let arrangement = NSScreen.arrangement
         let content: SCShareableContent = try await withCheckedThrowingContinuation { continuation in
             SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
                 if let error {
@@ -759,6 +770,7 @@ final class PixelCaretLocator {
             }
         }
         shareableContent = content
+        displayArrangement = arrangement
         return content
     }
 

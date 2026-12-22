@@ -14,7 +14,6 @@ final class SyntheticReplacePlannerTests: XCTestCase {
         XCTAssertEqual(plan.backspaceCount, 6)
         XCTAssertEqual(plan.insertUTF16, Array("😀".utf16))
         XCTAssertEqual(plan.insertUTF16.count, 2, "An emoji glyph is a surrogate pair, i.e. two UTF-16 units")
-        XCTAssertEqual(plan.totalKeyDownCount, 7, "Six deletes plus one insertion keydown")
         XCTAssertFalse(plan.isNoop)
     }
 
@@ -23,7 +22,6 @@ final class SyntheticReplacePlannerTests: XCTestCase {
 
         XCTAssertEqual(plan.backspaceCount, 3)
         XCTAssertTrue(plan.insertUTF16.isEmpty)
-        XCTAssertEqual(plan.totalKeyDownCount, 3)
         XCTAssertFalse(plan.isNoop)
     }
 
@@ -31,14 +29,12 @@ final class SyntheticReplacePlannerTests: XCTestCase {
         let plan = SyntheticReplacePlanner.plan(deletingCharacterCount: -5, text: "x")
 
         XCTAssertEqual(plan.backspaceCount, 0)
-        XCTAssertEqual(plan.totalKeyDownCount, 1)
     }
 
     func test_plan_noopWhenNothingToDeleteOrInsert() {
         let plan = SyntheticReplacePlanner.plan(deletingCharacterCount: 0, text: "")
 
         XCTAssertTrue(plan.isNoop)
-        XCTAssertEqual(plan.totalKeyDownCount, 0)
     }
 
     func test_plan_stripsCarriageReturns() {

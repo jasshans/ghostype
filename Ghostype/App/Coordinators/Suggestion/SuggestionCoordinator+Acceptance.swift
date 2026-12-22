@@ -410,7 +410,7 @@ extension SuggestionCoordinator {
                 || liveContext.resolvedFieldStyle?.fontFamily != nil)
         )
         if requiresFreshCaret {
-            hideOverlay(reason: "Waiting for the host's measured caret after insertion.")
+            hideOverlayAwaitingCaret(reason: "Waiting for the host's measured caret after insertion.")
             schedulePostInsertionRefresh()
             return
         }
@@ -599,6 +599,15 @@ extension SuggestionCoordinator {
         }
     }
 
+    /// Hides the ghost of a session that stays alive until the host reports a fresh caret, and keeps
+    /// owning Tab meanwhile. The user just saw a suggestion, so a Tab in this gap accepts its next
+    /// word instead of leaving the field.
+    private func hideOverlayAwaitingCaret(reason: String) {
+        let ownsAcceptKey = overlayState.isVisible || postExhaustionAcceptanceState.isArmed
+        hideOverlay(reason: reason)
+        if ownsAcceptKey { armPostExhaustionAcceptance() }
+    }
+
     /// Clears the window flags and invalidates the backstop token, so a timer still pending from
     /// `armPostExhaustionAcceptance` fires as a no-op once the window has ended. Interception is left
     /// to the caller: whether Tab ownership should drop depends on why the window ended (a fresh
@@ -694,7 +703,7 @@ extension SuggestionCoordinator {
             // The key callback precedes host publication. The session-start caret is behind
             // the characters just typed; painting from it would overlap them. Keep the tail
             // alive but hidden until a reconciled snapshot can place it honestly.
-            hideOverlay(reason: "Waiting for the host's measured caret after typing.")
+            hideOverlayAwaitingCaret(reason: "Waiting for the host's measured caret after typing.")
             schedulePostInsertionRefresh()
         } else {
             recordSuggestionPresentation(context: session.baseContext)

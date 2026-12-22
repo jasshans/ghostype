@@ -1288,7 +1288,7 @@ enum AXHelper {
             return converted
         }
 
-        return legacyDesktopUnionFlip(rect)
+        return primaryDisplayFlip(rect)
     }
 
     /// True only when every component of `rect` is a finite number. Some host AX implementations
@@ -1329,7 +1329,7 @@ enum AXHelper {
         let flipped = DisplayCoordinateConverter.appKitRect(
             fromCoreGraphicsRect: textRect,
             displays: displays
-        ) ?? legacyDesktopUnionFlip(textRect)
+        ) ?? primaryDisplayFlip(textRect)
 
         guard let anchor = cocoaAnchorFrame, !anchor.isEmpty else {
             // No anchor available — plain Y-flip is the safest default.
@@ -1404,20 +1404,7 @@ enum AXHelper {
     }
 
     /// Last-resort fallback for unusual virtual displays where AppKit cannot expose a display ID.
-    private static func legacyDesktopUnionFlip(_ rect: CGRect) -> CGRect {
-        let desktopBounds = NSScreen.screens
-            .map(\.frame)
-            .reduce(into: CGRect.null) { $0 = $0.union($1) }
-
-        guard !desktopBounds.isNull else {
-            return rect
-        }
-
-        return CGRect(
-            x: rect.origin.x,
-            y: desktopBounds.maxY - rect.origin.y - rect.height,
-            width: rect.width,
-            height: rect.height
-        )
+    private static func primaryDisplayFlip(_ rect: CGRect) -> CGRect {
+        DisplayCoordinateConverter.flipped(rect, primaryDisplayHeight: NSScreen.primaryDisplayHeight)
     }
 }

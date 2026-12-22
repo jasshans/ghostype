@@ -71,28 +71,32 @@ enum SuggestionSessionReconciler {
             return .invalid("Overlay hidden because text is selected.")
         }
 
+        // Nil when the live text is not the anchor plus appended text.
+        let consumedSuffix = SlidingTextWindow.appendedText(
+            live: Self.hostNormalized(liveContext.precedingText),
+            base: Self.hostNormalized(session.baseContext.precedingText),
+            maximumAppendedUTF16: session.fullText.utf16.count
+        ).map(String.init)
+
         if let trailingTextReconciliation = reconcileTrailingText(
             session: session,
             liveContext: liveContext,
+            keepsPrefixAnchor: consumedSuffix != nil,
             pendingInsertionConsumedCount: pendingInsertionConsumedCount,
             isAwaitingInsertedTextSync: isAwaitingInsertedTextSync
         ) {
             return trailingTextReconciliation
         }
 
-        if let prefixReconciliation = reconcilePrefixAnchor(
-            session: session,
-            liveContext: liveContext,
-            pendingInsertionConsumedCount: pendingInsertionConsumedCount,
-            isAwaitingInsertedTextSync: isAwaitingInsertedTextSync
-        ) {
-            return prefixReconciliation
+        guard let consumedSuffix else {
+            return reconcileLostPrefixAnchor(
+                session: session,
+                pendingInsertionConsumedCount: pendingInsertionConsumedCount,
+                isAwaitingInsertedTextSync: isAwaitingInsertedTextSync
+            )
         }
 
         var nextPendingInsertionConsumedCount = pendingInsertionConsumedCount
-        let consumedSuffix = String(
-            Self.hostNormalized(liveContext.precedingText).dropFirst(session.baseContext.precedingText.count)
-        )
         if let consumedTextReconciliation = reconcileConsumedSuggestionText(
             session: session,
             consumedSuffix: consumedSuffix,
@@ -216,6 +220,7 @@ enum SuggestionSessionReconciler {
     private static func reconcileTrailingText(
         session: ActiveSuggestionSession,
         liveContext: FocusedInputContext,
+        keepsPrefixAnchor: Bool,
         pendingInsertionConsumedCount: Int?,
         isAwaitingInsertedTextSync: Bool
     ) -> SuggestionSessionReconciliation? {
@@ -226,8 +231,7 @@ enum SuggestionSessionReconciler {
         // Chromium editors can briefly publish a selection/caret update before their surrounding
         // text snapshot catches up. Right after Tab insertion that makes the trailing-text slice
         // look changed even though the active suggestion tail is still valid.
-        if isAwaitingInsertedTextSync,
-           hostNormalized(liveContext.precedingText).hasPrefix(hostNormalized(session.baseContext.precedingText)) {
+        if isAwaitingInsertedTextSync, keepsPrefixAnchor {
             return tolerateTransientPostInsertionLag(
                 session: session,
                 pendingInsertionConsumedCount: pendingInsertionConsumedCount
@@ -239,16 +243,11 @@ enum SuggestionSessionReconciler {
         return .invalid("Overlay hidden because text after the caret changed (\(before) -> \(after) chars).")
     }
 
-    private static func reconcilePrefixAnchor(
+    private static func reconcileLostPrefixAnchor(
         session: ActiveSuggestionSession,
-        liveContext: FocusedInputContext,
         pendingInsertionConsumedCount: Int?,
         isAwaitingInsertedTextSync: Bool
-    ) -> SuggestionSessionReconciliation? {
-        guard !hostNormalized(liveContext.precedingText).hasPrefix(hostNormalized(session.baseContext.precedingText)) else {
-            return nil
-        }
-
+    ) -> SuggestionSessionReconciliation {
         // The inverse Chromium race can also happen: the trailing text is already stable, but the
         // prefix before the caret still reflects the pre-insertion snapshot. In that case we wait
         // for AX to settle instead of eagerly killing the session.
@@ -754,7 +753,7 @@ nonisolated extension Character {
     }
 }
 
-nonisolated private extension Character {
+nonisolated extension Character {
     /// True when the character begins a word of a space-less script (Han, Hiragana, Katakana, Hangul,
     /// Thai, Lao, Khmer, Myanmar, ...). These scripts write words without separating spaces, so the
     /// whitespace-run acceptance rule would over-accept a whole run; `nextAcceptanceChunk` switches to
@@ -782,7 +781,9 @@ nonisolated private extension Character {
             return false
         }
     }
+}
 
+nonisolated private extension Character {
     /// Alphanumerics form the core of a "word"; everything else trailing a word is punctuation that
     /// can be peeled into its own acceptance part when auto-accept is disabled.
     var isAcceptanceWordCharacter: Bool {

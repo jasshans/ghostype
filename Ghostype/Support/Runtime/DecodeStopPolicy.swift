@@ -80,14 +80,26 @@ nonisolated enum DecodeStopPolicy {
     static func wordCompletion(textAtBudget: String, accumulated: String, extraTokens: Int) -> WordCompletion {
         guard let last = textAtBudget.last, !last.isWhitespace else { return .stop(textAtBudget) }
         let start = accumulated.index(accumulated.startIndex, offsetBy: min(textAtBudget.count, accumulated.count))
-        if let boundary = accumulated[start...].firstIndex(where: \.isWhitespace) {
+        // Chinese, Japanese and Thai words end without a space, so any character may be the last.
+        if isWrittenWithoutSpaces(last) { return .stop(textAtBudget) }
+        if let boundary = accumulated[start...].firstIndex(where: { $0.isWhitespace || isWrittenWithoutSpaces($0) }) {
             return .stop(String(accumulated[..<boundary]))
         }
         return extraTokens >= maximumWordCompletionTokens ? .stop(accumulated) : .keepDecoding
     }
 
+    /// Words by spaces, or two characters to a word in scripts that write none.
     private static func wordCount(of text: String) -> Int {
-        text.split(whereSeparator: { $0.isWhitespace }).count
+        text.split(whereSeparator: \.isWhitespace).reduce(0) { count, piece in
+            count + max(1, piece.count(where: isWrittenWithoutSpaces) / 2)
+        }
+    }
+
+    /// Korean is in the shared set for its line breaks, but it does put spaces between words.
+    private static func isWrittenWithoutSpaces(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first, !(0xAC00...0xD7A3).contains(scalar.value),
+              !(0x1100...0x11FF).contains(scalar.value) else { return false }
+        return character.beginsSpacelessScriptWord || character.isCJKSentenceTerminator || "、，".contains(character)
     }
 
     private static func containsScaffoldingStopMarker(_ text: String) -> Bool {

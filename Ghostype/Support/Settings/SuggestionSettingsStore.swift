@@ -287,7 +287,24 @@ struct SuggestionSettingsStore {
         batteryEndpointModelNameDefaultsKey,
         pluggedInEngineDefaultsKey,
         pluggedInModelFilenameDefaultsKey,
-        pluggedInEndpointModelNameDefaultsKey
+        pluggedInEndpointModelNameDefaultsKey,
+        menuBarIconVisibleDefaultsKey,
+        // Settings the panes store directly.
+        FieldIndicatorStyle.defaultsKey,
+        MenuBarIconStyle.defaultsKey,
+        GhostTextSizeSettings.matchTextSizeKey,
+        SpeedSettings.stablePrefixWindowKey,
+        SpeedSettings.shortContextKey,
+        SpeedSettings.autoTuneKey,
+        SpeedSettings.lightFocusChecksKey,
+        SpeedSettings.lightScreenReadingKey,
+        SpeedSettings.hostTextCheckIntervalKey,
+        SpeedSettings.modelLoadingModeKey,
+        SpeedSettings.quantizedKVCacheKey,
+        SpeedSettings.rememberRecentFieldsKey,
+        SpeedSettings.screenCharactersKey,
+        SpeedSettings.promptTokensKey,
+        AppAcceptanceLearning.enabledKey
     ]
 
     // MARK: - Load

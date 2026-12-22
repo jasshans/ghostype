@@ -146,6 +146,8 @@ final class HostBaselineCalibrator {
     /// generation-time prewarm is still capturing joins its measurement instead of being dropped.
     private var waiters: [Key: [@MainActor (Calibration) -> Void]] = [:]
     private var shareableContent: SCShareableContent?
+    /// The display arrangement `shareableContent` describes; it is refetched when that changes.
+    private var displayArrangement: [String] = []
 
     private let permissionCheck: () -> Bool
 
@@ -519,10 +521,9 @@ final class HostBaselineCalibrator {
     /// scored 0.95. Whole pixels in, the copy is exact.
     private func capture(_ requested: CGRect) async throws -> (CapturedStrip, CGRect) {
         let content = try await currentShareableContent()
-        let desktop = NSScreen.screens.map(\.frame).reduce(into: CGRect.null) { $0 = $0.union($1) }
         let scale = NSScreen.screens.first { $0.frame.contains(CGPoint(x: requested.midX, y: requested.midY)) }?.backingScaleFactor ?? 2
         let strip = Self.snappedToPixels(requested, scale: scale)
-        let stripCG = CGRect(x: strip.minX, y: desktop.maxY - strip.maxY, width: strip.width, height: strip.height)
+        let stripCG = DisplayCoordinateConverter.flipped(strip, primaryDisplayHeight: NSScreen.primaryDisplayHeight)
         guard let display = content.displays.first(where: { $0.frame.contains(CGPoint(x: stripCG.midX, y: stripCG.midY)) }) else {
             throw CalibrationError.noDisplay
         }
@@ -551,7 +552,8 @@ final class HostBaselineCalibrator {
     }
 
     private func currentShareableContent() async throws -> SCShareableContent {
-        if let shareableContent {
+        let arrangement = NSScreen.arrangement
+        if let shareableContent, displayArrangement == arrangement {
             return shareableContent
         }
         let content: SCShareableContent = try await withCheckedThrowingContinuation { continuation in
@@ -566,6 +568,7 @@ final class HostBaselineCalibrator {
             }
         }
         shareableContent = content
+        displayArrangement = arrangement
         return content
     }
 

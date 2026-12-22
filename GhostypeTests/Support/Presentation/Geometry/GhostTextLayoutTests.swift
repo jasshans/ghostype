@@ -33,6 +33,14 @@ final class GhostTextLayoutTests: XCTestCase {
         (text as NSString).size(withAttributes: [.font: menlo]).width
     }
 
+    func testJapaneseFillsTheRowInsteadOfJumpingToTheNext() throws {
+        let layout = try XCTUnwrap(GhostTextLayout.make(input(
+            text: String(repeating: "明日の会議は三時からです", count: 3), anchor: CGPoint(x: 250, y: 200)
+        )))
+        XCTAssertEqual(layout.rows.first?.penX, 250, "The first row starts at the caret")
+        XCTAssertGreaterThan(layout.rows.first?.text.count ?? 0, 5)
+    }
+
     func testSingleRowStartsAtTheCaretWithNoGap() throws {
         let layout = try XCTUnwrap(GhostTextLayout.make(input(text: " world")))
         XCTAssertEqual(layout.rows.count, 1)

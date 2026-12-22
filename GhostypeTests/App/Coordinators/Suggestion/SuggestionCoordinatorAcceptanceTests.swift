@@ -504,6 +504,30 @@ final class SuggestionCoordinatorAcceptanceTests: SuggestionCoordinatorRigTestCa
         XCTAssertNil(rig.coordinator.pendingSpeculativeContext, "the exemption is single-use")
     }
 
+    /// An answer that beats the host's publish is kept for the publish poll, not dropped.
+    func test_applyHoldsASpeculativeResultUntilTheHostPublishesItsText() async {
+        let rig = retained(makeCoordinatorRig(
+            snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hello wor")
+        ))
+        let expected = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hello world ")
+        rig.coordinator.pendingSpeculativeContext = FocusedInputContext(snapshot: expected, generation: 999)
+        rig.coordinator.schedulePredictionAfterHostPublishDelay()
+
+        await rig.coordinator.apply(result: speculativeResult, workID: rig.coordinator.currentWorkID)
+
+        XCTAssertNil(rig.interactionState.activeSession)
+        XCTAssertEqual(rig.coordinator.heldSpeculativeResult?.result, speculativeResult)
+
+        rig.focusProvider.snapshot = FocusSnapshot(
+            applicationName: expected.applicationName, bundleIdentifier: expected.bundleIdentifier,
+            capability: .supported, context: expected
+        )
+        await waitUntil { rig.coordinator.state == .ready(text: "from here on", latency: 0.1) }
+
+        XCTAssertNil(rig.coordinator.heldSpeculativeResult)
+        XCTAssertEqual(rig.interactionState.activeSession?.fullText, "from here on")
+    }
+
     /// Without the signature exemption, a stale-generation result must keep being dropped.
     func test_applyStillDropsStaleResultsWithoutSpeculativeSignature() async {
         let rig = retained(makeCoordinatorRig(
