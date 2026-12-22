@@ -19,7 +19,7 @@ enum CaretTokenPosition {
             return false
         }
         if isWordCharacter(after) {
-            return true
+            return !(isWrittenWithoutSpaces(before) && isWrittenWithoutSpaces(after))
         }
         if tokenJoiners.contains(after) {
             let rest = trailingText.dropFirst()
@@ -28,6 +28,14 @@ enum CaretTokenPosition {
             }
         }
         return false
+    }
+
+    /// Chinese, Japanese, Thai and Lao: every position is between words as far as we can tell.
+    /// Korean is left out because it does separate words with spaces.
+    private static func isWrittenWithoutSpaces(_ character: Character) -> Bool {
+        character.unicodeScalars.contains {
+            CaretWordContext.isUnspacedScript($0) && !(0xAC00...0xD7AF).contains($0.value)
+        }
     }
 
     static func isWordCharacter(_ character: Character) -> Bool {

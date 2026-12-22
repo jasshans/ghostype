@@ -225,6 +225,48 @@ final class MacroControllerTests: XCTestCase {
         }
     }
 
+    // MARK: - Word boundary
+
+    /// The machine remembers the last typed letter; a click into another field makes it meaningless.
+    func test_slashOpensInANewFieldButNotMidWord() {
+        let harness = makeHarness()
+        harness.type("hello")
+        harness.focus.publish(precedingText: "hello", focusChangeSequence: 1)
+        harness.type("/")
+        XCTAssertFalse(harness.controller.isCapturing, "Still in the same word")
+
+        harness.type("hello")
+        harness.focus.publish(focusChangeSequence: 2)
+        harness.type("/")
+        XCTAssertTrue(harness.controller.isCapturing)
+    }
+
+    func test_slashAfterADeletionReadsTheField() {
+        let harness = makeHarness()
+        harness.focus.publish(precedingText: "and", focusChangeSequence: 1)
+        harness.controller.observe(InlineFeatureKeys.key(InlineFeatureKeys.backspace))
+        harness.type("/")
+        XCTAssertFalse(harness.controller.isCapturing)
+
+        harness.focus.publish(precedingText: "and ", focusChangeSequence: 1)
+        harness.controller.observe(InlineFeatureKeys.key(InlineFeatureKeys.backspace))
+        harness.type("/")
+        XCTAssertTrue(harness.controller.isCapturing)
+    }
+
+    /// Obsidian's value joins paragraphs, so the letter before the caret may end the line above.
+    func test_slashOpensAtTheStartOfAnObsidianLine() {
+        let harness = makeHarness()
+        let context = GhostypeTestFixtures.focusedInputSnapshot(
+            bundleIdentifier: "md.obsidian", precedingText: "Groceries", trailingText: "milk", focusChangeSequence: 1
+        )
+        harness.focus.publish(FocusSnapshot(
+            applicationName: "Obsidian", bundleIdentifier: "md.obsidian", capability: .supported, context: context
+        ))
+        harness.type("/")
+        XCTAssertTrue(harness.controller.isCapturing)
+    }
+
     // MARK: - Lifecycle and gating
 
     func test_secureFieldAbortsOpen() {

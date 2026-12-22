@@ -20,4 +20,13 @@ final class CaretTokenPositionTests: XCTestCase {
         XCTAssertFalse(CaretTokenPosition.isInsideToken(precedingText: "Hello ", trailingText: "world"))
         XCTAssertFalse(CaretTokenPosition.isInsideToken(precedingText: "at 3", trailingText: ": later"))
     }
+
+    /// Chinese and Japanese have no spaces between words, so a caret between two characters is not
+    /// inside a word. Korean does have them.
+    func testCaretBetweenCharactersOfAnUnspacedScriptIsNotInsideToken() {
+        XCTAssertFalse(CaretTokenPosition.isInsideToken(precedingText: "我今天去", trailingText: "商店买东西"))
+        XCTAssertFalse(CaretTokenPosition.isInsideToken(precedingText: "今日は", trailingText: "とても暑い"))
+        XCTAssertTrue(CaretTokenPosition.isInsideToken(precedingText: "안녕", trailingText: "하세요"))
+        XCTAssertTrue(CaretTokenPosition.isInsideToken(precedingText: "head", trailingText: "phones"))
+    }
 }

@@ -67,6 +67,71 @@ final class SuggestionCoordinatorInputTests: SuggestionCoordinatorRigTestCase {
         XCTAssertEqual(rig.overlayController.hideReasons.last, "Overlay hidden because the emoji picker is active.")
     }
 
+    /// A request with nothing on screen yet must not draw its answer behind the picker.
+    func test_emojiCaptureCancelsARequestThatShowsNothingYet() async {
+        let rig = retained(makeCoordinatorRig())
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: "s"))
+        let workID = rig.coordinator.currentWorkID
+        XCTAssertNotNil(rig.coordinator.pendingSpeculativeContext)
+        rig.coordinator.emojiInputObserver = { _ in true }
+
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: ":"))
+
+        XCTAssertNotEqual(rig.coordinator.currentWorkID, workID)
+        XCTAssertNil(rig.coordinator.pendingSpeculativeContext)
+    }
+
+    // MARK: - Selection
+
+    /// Selecting text in the field keeps the engine's cached prompt; another field still drops it.
+    func test_selectionKeepsTheCachedPromptUntilTheFieldChanges() async {
+        let rig = retained(makeCoordinatorRig())
+        _ = rig.interactionState.materializeContext(from: rig.focusProvider.snapshot.context!)
+        let field = rig.focusProvider.snapshot.context!
+        let selected = FocusSnapshot(applicationName: field.applicationName, bundleIdentifier: field.bundleIdentifier,
+                                     capability: .blocked(FocusCapability.textSelectedReason), context: field)
+
+        rig.focusProvider.snapshot = selected
+        rig.coordinator.handleFocusSnapshotChange(selected)
+        rig.coordinator.handleFocusSnapshotChange(selected)
+        XCTAssertEqual(rig.coordinator.state, .disabled(FocusCapability.textSelectedReason))
+        setFocusedInput(field, in: rig)
+        rig.coordinator.handleFocusSnapshotChange(rig.focusProvider.snapshot)
+        await rig.coordinator.awaitCachedGenerationContextResetIfNeeded()
+        XCTAssertEqual(rig.engine.resetCount, 0)
+
+        setFocusedInput(GhostypeTestFixtures.focusedInputSnapshot(processIdentifier: 456, precedingText: "Hi"), in: rig)
+        rig.coordinator.handleFocusSnapshotChange(rig.focusProvider.snapshot)
+        await rig.coordinator.awaitCachedGenerationContextResetIfNeeded()
+        XCTAssertEqual(rig.engine.resetCount, 1)
+    }
+
+    func test_replacingASelectionRequestsASuggestionOnceTheHostPublishesIt() async {
+        let field = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hello")
+        let rig = retained(makeCoordinatorRig(snapshot: field, capability: .blocked(FocusCapability.textSelectedReason)))
+
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .shortcutMutation, characters: "v"))
+        XCTAssertTrue(rig.engine.requests.isEmpty)
+        setFocusedInput(GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hello there"), in: rig)
+
+        await waitUntil { rig.engine.requests.count == 1 }
+        XCTAssertEqual(rig.engine.requests.first?.prefixText, "Hello there")
+    }
+
+    // MARK: - Accept key while the ghost waits for its caret
+
+    func test_typingOnWhileTheGhostIsHiddenKeepsTabWithGhostype() {
+        let rig = retained(makeCoordinatorRig())
+        startVisibleSession(in: rig)
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: " "))
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: "w"))
+        XCTAssertFalse(rig.overlayController.state.isVisible)
+        XCTAssertTrue(rig.inputMonitor.shouldConsumeAcceptKeyProvider())
+
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: "x"))
+        XCTAssertFalse(rig.inputMonitor.shouldConsumeAcceptKeyProvider(), "The suggestion is gone, so Tab is the host's again")
+    }
+
     func test_disabledAppNeverReachesTheInlineCommandObserver() {
         let rig = retained(makeCoordinatorRig(
             settingsSnapshot: GhostypeTestFixtures.settingsSnapshot(disabledAppBundleIdentifiers: ["com.example.TestApp"])
@@ -523,6 +588,38 @@ final class SuggestionCoordinatorInputTests: SuggestionCoordinatorRigTestCase {
         XCTAssertNotNil(rig.interactionState.activeSession)
         XCTAssertEqual(rig.overlayController.shownTexts.count, shownBefore + 1, "The same tail re-presents once the host span clears")
         XCTAssertEqual(rig.overlayController.shownTexts.last, " world")
+    }
+
+    func test_hostMarkedText_foundByThePostInsertionRefreshKeepsTheGhostHidden() async {
+        let rig = retained(makeCoordinatorRig())
+        startVisibleSession(in: rig)
+        let shownBefore = rig.overlayController.shownTexts.count
+        rig.focusProvider.snapshot = snapshot(markedLength: 3)
+        rig.focusProvider.onRefresh = { [coordinator = rig.coordinator, focus = rig.focusProvider] in
+            coordinator.handleFocusSnapshotChange(focus.snapshot)
+        }
+
+        rig.coordinator.schedulePostInsertionRefresh()
+        await waitUntil { rig.coordinator.isHoldingForHostMarkedText }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+
+        XCTAssertFalse(rig.overlayController.state.isVisible)
+        XCTAssertEqual(rig.overlayController.shownTexts.count, shownBefore)
+        XCTAssertNotNil(rig.interactionState.activeSession)
+    }
+
+    /// Tab must not insert a word that is hidden behind the app's own prediction.
+    func test_hostMarkedText_releasesTabHeldForAGhostHiddenAtItsCaret() {
+        let rig = retained(makeCoordinatorRig())
+        startVisibleSession(in: rig)
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: " "))
+        XCTAssertTrue(rig.inputMonitor.shouldConsumeAcceptKeyProvider())
+
+        rig.focusProvider.snapshot = snapshot(markedLength: 3)
+        rig.coordinator.handleSupportedSnapshot(rig.focusProvider.snapshot)
+        XCTAssertFalse(rig.inputMonitor.shouldConsumeAcceptKeyProvider())
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: "w"))
+        XCTAssertFalse(rig.inputMonitor.shouldConsumeAcceptKeyProvider())
     }
 
     func test_hostMarkedText_typedMatchAdvancesTheSessionWithoutPaintingOverTheHostPrediction() {

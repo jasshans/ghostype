@@ -82,4 +82,14 @@ final class CompletionContentPolicyTests: XCTestCase {
             "a four-word run inside a longer new thought stays under the copy threshold"
         )
     }
+
+    /// The refusal phrases matched inside longer words and inside "I can't help but…".
+    func testRefusalPhrasesMatchWholePhrasesOnly() {
+        for prose in [" as an airline pilot for ten years", "works as an aid worker", "I can't help but smile", "I cannot help it"] {
+            XCTAssertNil(CompletionContentPolicy.rejection(for: prose, precedingText: "He said"), prose)
+        }
+        for refusal in [" as an AI model", "As an AI, I", "I can't help with that", "Sorry, I cannot help"] {
+            XCTAssertEqual(CompletionContentPolicy.rejection(for: refusal, precedingText: "He said"), .scaffolding, refusal)
+        }
+    }
 }

@@ -132,12 +132,6 @@ struct WelcomeView: View {
             modelDownloadManager.refreshModelStates()
             runtimeModel.refreshAvailableModels()
         }
-        // Once the chosen model appears in the available list, make it the active runtime model.
-        // Doing this reactively (rather than right after kicking the download) avoids racing the
-        // asynchronous disk re-scan.
-        .onChange(of: runtimeModel.availableModels) { _, models in
-            activateChosenModelIfAvailable(in: models)
-        }
     }
 }
 
@@ -491,7 +485,14 @@ extension WelcomeView {
             Label("Your model is ready", systemImage: "checkmark.circle.fill")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.green)
-        case .failed, .idle, .none:
+        case .failed:
+            Label(
+                "Your model didn't download. Try again in Settings, Engine & Model.",
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.orange)
+        case .idle, .none:
             EmptyView()
         }
     }
@@ -516,7 +517,7 @@ extension WelcomeView {
     /// Whether the template step's primary button is enabled. With no tier chosen it is always
     /// enabled: the button reads "Set up later" and applies the neutral Custom path. With a tier
     /// chosen, Apple Intelligence is immediately ready, while Open Source waits until that tier's
-    /// model download has at least started (it finishes in the background).
+    /// model download has at least been tried (see `allowsContinuing`).
     fileprivate var canContinueFromTemplate: Bool {
         guard let template = selectedTemplate else {
             return true
@@ -526,13 +527,20 @@ extension WelcomeView {
         case .appleIntelligence:
             return true
         case .llamaOpenSource:
-            // Allow continuing once the download is at least underway; it finishes in the background.
-            guard let state = selectedModelDownloadState else {
-                return false
-            }
-            return state == .downloaded || state.isDownloading
+            return Self.allowsContinuing(withModel: selectedModelDownloadState)
         case .openAICompatible:
             return true
+        }
+    }
+
+    /// A download that runs finishes in the background. One that failed or was paused must not trap
+    /// the user on this step (a first run without a network); the last step reports it.
+    static func allowsContinuing(withModel state: ModelDownloadState?) -> Bool {
+        switch state {
+        case .downloading, .downloaded, .paused, .failed:
+            return true
+        case .idle, .none:
+            return false
         }
     }
 
@@ -597,13 +605,14 @@ extension WelcomeView {
         }
 
         let plan = resolvedPlan(for: template)
-        suggestionSettings.selectEngine(plan.engine)
+        suggestionSettings.chooseEngine(plan.engine, localModelFilename: plan.modelToDownload?.filename)
         suggestionSettings.selectWordCountPreset(plan.wordCountPreset)
         suggestionSettings.setFastModeEnabled(plan.enablesFastMode)
         suggestionSettings.setMultiLineEnabled(plan.enablesMultiLine)
         suggestionSettings.setClipboardContextEnabled(plan.enablesClipboardContext)
 
         guard let model = plan.modelToDownload else {
+            runtimeModel.selectModelWhenInstalled(nil)
             return
         }
 
@@ -614,26 +623,6 @@ extension WelcomeView {
         } else {
             modelDownloadManager.download(model)
         }
-    }
-
-    /// Selects the chosen template's model as the active runtime model once it shows up in the
-    /// available list. No-ops for Apple Intelligence plans and when it is already selected.
-    fileprivate func activateChosenModelIfAvailable(in models: [RuntimeModelOption]) {
-        guard let template = selectedTemplate else {
-            return
-        }
-        guard let filename = resolvedPlan(for: template).modelToDownload?.filename else {
-            return
-        }
-        guard models.contains(where: { $0.filename == filename }) else {
-            return
-        }
-        guard runtimeModel.selectedModelFilename != filename else {
-            return
-        }
-
-        Task {
-            await runtimeModel.selectModel(filename)
-        }
+        runtimeModel.selectModelWhenInstalled(model.filename)
     }
 }

@@ -98,6 +98,73 @@ final class VisualContextCoordinatorTests: XCTestCase {
         try await waitUntil { coordinator.latestExcerpt == generator.text }
     }
 
+    /// A field left focused must not screenshot its window every 3 s for hours. The refresh slows but
+    /// never stops, and typing brings the short interval back at once.
+    func test_idleFieldRefreshesLessOftenUntilTypingResumes() async throws {
+        let generator = StubVisualContextGenerator()
+        let interval: UInt64 = 5_000_000
+        let coordinator = VisualContextCoordinator(
+            screenshotContextGenerator: generator, screenRecordingPermissionProvider: { true }, refreshIntervalNanoseconds: interval
+        )
+        var live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hi Alex, thanks for the update")
+        coordinator.refreshContextProvider = { live }
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { coordinator.status == .ready }
+        XCTAssertEqual(coordinator.refreshDelayNanoseconds, interval)
+        try await waitUntil { coordinator.refreshDelayNanoseconds == interval * 4 }
+        let captures = generator.contexts.count
+        try await waitUntil { generator.contexts.count >= captures + 2 }
+        XCTAssertEqual(coordinator.status, .ready)
+
+        // An unchanged snapshot is not typing.
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        XCTAssertEqual(coordinator.refreshDelayNanoseconds, interval * 4)
+        live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hi Alex, thanks for the update, I")
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        XCTAssertEqual(coordinator.refreshDelayNanoseconds, interval)
+        XCTAssertNotNil(coordinator.latestExcerpt)
+    }
+
+    /// A reply that arrived during the slow stretch must reach the first suggestions of the answer.
+    func test_typingAfterAnIdleStretchCapturesAtOnce() async throws {
+        let generator = StubVisualContextGenerator()
+        let interval: UInt64 = 40_000_000
+        let coordinator = VisualContextCoordinator(
+            screenshotContextGenerator: generator, screenRecordingPermissionProvider: { true }, refreshIntervalNanoseconds: interval
+        )
+        var live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hi Alex, thanks for the update")
+        coordinator.refreshContextProvider = { live }
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { coordinator.refreshDelayNanoseconds == interval * 4 }
+
+        generator.text = "A different conversation about holidays"
+        // Typing goes on without a pause, which would otherwise hold the old excerpt.
+        for letter in ", I think we could" where coordinator.latestExcerpt != generator.text {
+            live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: live.precedingText + String(letter))
+            coordinator.startSessionIfNeeded(for: live, configuration: .local)
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(coordinator.latestExcerpt, generator.text)
+    }
+
+    func test_newScreenTextKeepsTheShortRefreshInterval() async throws {
+        let generator = StubVisualContextGenerator()
+        let interval: UInt64 = 5_000_000
+        let coordinator = VisualContextCoordinator(
+            screenshotContextGenerator: generator, screenRecordingPermissionProvider: { true }, refreshIntervalNanoseconds: interval
+        )
+        let live = GhostypeTestFixtures.focusedInputSnapshot()
+        coordinator.refreshContextProvider = { live }
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { coordinator.refreshDelayNanoseconds == interval * 4 }
+        generator.text = "A different conversation about holidays"
+        try await waitUntil { coordinator.latestExcerpt == generator.text }
+        XCTAssertEqual(coordinator.refreshDelayNanoseconds, interval)
+    }
+
     /// Two chats can share every identity fact. Another draft is then the only sign of the switch,
     /// so it must never be taken for typing that keeps the first chat's text in the prompt.
     func test_anotherDraftIsNotMistakenForTyping() async throws {

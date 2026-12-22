@@ -386,8 +386,11 @@ produces an explicit unavailable state without disabling text-only autocomplete.
 artifacts exist only under the explicit debug launch mode.
 
 Local engines refresh context three seconds after the previous capture finishes, while generation
-continues using the last ready excerpt. Every refresh rechecks focus, permissions and eligibility;
-unchanged pixels reuse OCR and unchanged excerpts do not trigger generation. The focused field's own
+continues using the last ready excerpt. While the user types,
+new screen text waits for a pause. After ten refreshes in a row with an unchanged draft and no new
+screen text the interval grows to twelve seconds; typing captures at once and,
+like new screen text, restores three. Every
+refresh rechecks focus, permissions and eligibility; unchanged pixels reuse OCR and unchanged excerpts do not trigger generation. The focused field's own
 pixels and OCR lines do not count, so typing alone keeps the excerpt and the llama prompt head
 unchanged, and VisualContextExcerptStability keeps the excerpt in use when a refresh differs only by
 OCR jitter. Local selection admits up to 4,000 characters, additionally constrained by estimated-token

@@ -76,7 +76,7 @@ extension SuggestionCoordinator {
                     return
                 }
                 self.preparedContinuation?.text = self.smartQuoted(
-                    plan.continuation(from: result.text), precedingText: context.precedingText
+                    plan.continuation(from: result.text), context: context
                 )
                 self.preparedContinuation?.latency = result.latency
                 self.attachPreparedContinuationOrAwaitPublication()

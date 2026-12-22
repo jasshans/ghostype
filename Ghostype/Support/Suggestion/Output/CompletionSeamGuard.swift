@@ -404,16 +404,26 @@ nonisolated enum CompletionSeamGuard {
 
     /// A model cannot know the writer's phone or account numbers. A long digit run in the completion
     /// is suppressed unless the same digits already appear in what the writer typed; short numbers
-    /// (years, times, prices) stay eligible. Runs that begin before the caret count as one number,
+    /// (years, times, prices) and numeric dates stay eligible. Runs that begin before the caret count as one number,
     /// so finishing "+44 7700" with "900 123" is judged as the whole run.
     static func introducesInventedNumber(precedingText: String, completion: String) -> Bool {
         let tailRun = trailingNumberRun(in: precedingText)
         let typedDigits = String(precedingText.filter(\.isASCIIDigit))
-        for run in numberRuns(in: completion, carriedDigits: tailRun.digits, carryOpen: tailRun.open) {
-            guard run.count >= inventedNumberDigitThreshold else { continue }
-            if !typedDigits.contains(run) { return true }
+        for run in numberRuns(in: completion, carried: tailRun) {
+            let digits = run.filter(\.isASCIIDigit)
+            guard digits.count >= inventedNumberDigitThreshold else { continue }
+            if !typedDigits.contains(digits), !isDateOrYearRange(run) { return true }
         }
         return false
+    }
+
+    /// Judges the whole run, so a phone number that merely contains a date-like part still counts.
+    private static func isDateOrYearRange(_ run: String) -> Bool {
+        let day = "(0?[1-9]|[12][0-9]|3[01])", month = "(0?[1-9]|1[0-2])", year = "(19|20)[0-9]{2}"
+        return [
+            "\(day)\\.\(month)\\.\(year)", "\(day)-\(month)-\(year)",
+            "\(year)\\.\(month)\\.\(day)", "\(year)-\(month)-\(day)", "\(year) ?- ?\(year)"
+        ].contains { run.range(of: "^(\($0))$", options: .regularExpression) != nil }
     }
 
     private static func isNumberSeparator(_ character: Character) -> Bool {
@@ -421,37 +431,29 @@ nonisolated enum CompletionSeamGuard {
             || character == ")" || character == "+" || character == "\u{00A0}"
     }
 
-    /// Digits of the number touching the caret, and whether it is still open (no letter after it).
-    private static func trailingNumberRun(in text: String) -> (digits: String, open: Bool) {
-        var digits = ""
-        for character in text.reversed() {
-            if character.isASCIIDigit {
-                digits.insert(character, at: digits.startIndex)
-            } else if isNumberSeparator(character) {
-                continue
-            } else {
-                break
-            }
-        }
-        return (digits, !digits.isEmpty)
+    /// The number touching the caret from its first digit on, separators included; empty when the
+    /// text does not end in one.
+    private static func trailingNumberRun(in text: String) -> String {
+        let tail = text.reversed().prefix(while: { $0.isASCIIDigit || isNumberSeparator($0) }).reversed()
+        return String(tail.drop(while: { !$0.isASCIIDigit }))
     }
 
-    /// Digit strings of each number-like run in `completion`, with the first run joined to the
-    /// open number before the caret.
-    private static func numberRuns(in completion: String, carriedDigits: String, carryOpen: Bool) -> [String] {
+    /// The text of each number-like run in `completion`, with the first run joined to the open
+    /// number before the caret.
+    private static func numberRuns(in completion: String, carried: String) -> [String] {
         var runs: [String] = []
-        var current = carryOpen ? carriedDigits : ""
-        var pendingSeparators = 0
+        var current = carried
+        var pendingSeparators = ""
         for character in completion {
             if character.isASCIIDigit {
-                current.append(character)
-                pendingSeparators = 0
-            } else if isNumberSeparator(character), !current.isEmpty, pendingSeparators < 2 {
-                pendingSeparators += 1
+                current += pendingSeparators + String(character)
+                pendingSeparators = ""
+            } else if isNumberSeparator(character), !current.isEmpty, pendingSeparators.count < 2 {
+                pendingSeparators.append(character)
             } else {
                 if !current.isEmpty { runs.append(current) }
                 current = ""
-                pendingSeparators = 0
+                pendingSeparators = ""
             }
         }
         if !current.isEmpty { runs.append(current) }

@@ -352,6 +352,25 @@ final class LlamaRuntimeCoreIntegrationTests: XCTestCase {
         }
     }
 
+    /// Needs no model: a prepare the user already moved past must stop before the native load, which
+    /// would report the missing file instead.
+    @MainActor
+    func testACancelledPrepareDoesNotLoadItsModel() async {
+        let core = LlamaRuntimeCore()
+        let modelURL = URL(fileURLWithPath: "/nonexistent/model.gguf")
+        let resolved = ResolvedLlamaRuntime(
+            runtimeDirectoryURL: modelURL.deletingLastPathComponent(), modelFileURL: modelURL, modelDisplayName: "model"
+        )
+        let configuration = LlamaRuntimeConfiguration(
+            runtimeDirectoryPath: nil, preferredModelNames: [], contextWindowTokens: 512, batchSize: 128, gpuLayerCount: 0
+        )
+        let result = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try core.prepare(resolvedRuntime: resolved, configuration: configuration)
+        }.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+    }
+
     private func makeCore() throws -> LlamaRuntimeCore {
         let environment = ProcessInfo.processInfo.environment
         guard let path = environment["GHOSTYPE_TEST_MODEL_PATH"] ?? environment["GHOSTYPE_EVAL_MODEL_PATH"],

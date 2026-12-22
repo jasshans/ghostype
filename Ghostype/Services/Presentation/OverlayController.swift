@@ -647,7 +647,9 @@ final class OverlayController: SuggestionOverlayControlling {
                 sizeMultiplier: ghostTextSizeMultiplier
             )
         )
-        let judged = applyingTypefaceEvidence(resolution, for: geometry)
+        let judged = Self.applyingSizeMultiplier(
+            ghostTextSizeMultiplier, to: applyingTypefaceEvidence(resolution, for: geometry), replacing: resolution
+        )
         let zoom = zoomStep(for: geometry)
         let matched = Self.applyingMatchedTypeface(
             judged,
@@ -900,6 +902,21 @@ final class OverlayController: SuggestionOverlayControlling {
     /// Whether the host told us its face (even one this Mac cannot load).
     private static func hostNamesFace(_ geometry: SuggestionOverlayGeometry) -> Bool {
         geometry.resolvedFieldStyle?.fontName != nil || geometry.resolvedFieldStyle?.fontFamily != nil
+    }
+
+    /// The user's Ghost Text Size for a face `applyingTypefaceEvidence` chose, which it judges at the
+    /// host's own size. The resolver's own `resolution` already carries the multiplier.
+    static func applyingSizeMultiplier(
+        _ multiplier: CGFloat,
+        to judged: GhostFontResolver.Resolution,
+        replacing resolution: GhostFontResolver.Resolution
+    ) -> GhostFontResolver.Resolution {
+        guard judged != resolution, multiplier > 0, abs(multiplier - 1) > 0.001 else { return judged }
+        return GhostFontResolver.Resolution(
+            font: GhostFontResolver.resized(judged.font, to: judged.font.pointSize * multiplier),
+            provenance: judged.provenance,
+            widthAgreement: judged.widthAgreement
+        )
     }
 
     /// Holds a width-matched face steady across the samples a field produces over its life.
@@ -1508,13 +1525,13 @@ final class OverlayController: SuggestionOverlayControlling {
         )
     }
 
-    /// Where the host's caret should be after the consumed prefix lands: the first visible row's pen.
+    /// Where the host's caret should be after the consumed prefix lands: the first visible row's leading edge.
     private func predictedCaretRect(for session: InlineSession) -> CGRect {
         guard let first = session.layout.rows.first(where: { !$0.text.isEmpty }) else {
             return session.anchorCaretRect
         }
         return CGRect(
-            x: first.penX,
+            x: first.leadingX(isRightToLeft: session.geometry.isRightToLeft),
             y: first.baselineY + session.baselineOffsetFromTop - session.anchorCaretRect.height,
             width: session.anchorCaretRect.width,
             height: session.anchorCaretRect.height

@@ -772,6 +772,52 @@ final class SuggestionSettingsModel: ObservableObject {
         }
     }
 
+    /// Whether the Mac is on AC power. The composition root wires it to `PowerSourceMonitor`.
+    var isPluggedIn: () -> Bool = { true }
+
+    private var currentPowerProfile: PowerProfile {
+        isPluggedIn() ? pluggedInProfile : batteryProfile
+    }
+
+    /// Writes `profile` into the slot of the current power source. The power-source observer then
+    /// applies it, so callers need no direct `selectEngine` or `selectModel`.
+    func setCurrentPowerProfile(_ profile: PowerProfile) {
+        if isPluggedIn() {
+            setPluggedInProfile(profile)
+        } else {
+            setBatteryProfile(profile)
+        }
+    }
+
+    /// Applies an engine the user picked. With power-based switching on, the active engine belongs
+    /// to the current power source's profile, which would revert a direct `selectEngine`, so the pick
+    /// goes into that profile together with the model it runs.
+    func chooseEngine(_ engine: SuggestionEngineKind, localModelFilename: String?) {
+        guard isPowerBasedModelSwitchingEnabled else {
+            selectEngine(engine)
+            return
+        }
+        switch engine {
+        case .appleIntelligence:
+            setCurrentPowerProfile(.appleIntelligence)
+        case .llamaOpenSource:
+            setCurrentPowerProfile(.llama(filename: localModelFilename ?? ""))
+        case .openAICompatible:
+            setCurrentPowerProfile(.openAICompatible(modelName: openAICompatibleModelName))
+            // A profile without a model is not applied, and the fields to set one show only for this engine.
+            selectEngine(.openAICompatible)
+        }
+    }
+
+    /// Applies an endpoint model the user picked, also to the profile that would otherwise revert it.
+    /// A profile that runs another engine is left alone: discovery can finish after a power change.
+    func chooseOpenAICompatibleModelName(_ modelName: String) {
+        setOpenAICompatibleModelName(modelName)
+        if isPowerBasedModelSwitchingEnabled, currentPowerProfile.engine == .openAICompatible {
+            setCurrentPowerProfile(.openAICompatible(modelName: modelName))
+        }
+    }
+
     /// Seeds each per-power-source profile from the active engine + model the first time the feature
     /// is configured, so the pickers default to something valid instead of an empty selection. Only
     /// seeds a profile still at its pristine default (Open Source with no model chosen), so an
@@ -1148,6 +1194,20 @@ final class SuggestionSettingsModel: ObservableObject {
     /// callers stay correct if the system delayed the timer while the Mac was asleep.
     var isTemporarilyPaused: Bool {
         pauseState?.isActive() == true
+    }
+
+    /// What an on/off switch shows: neither the global switch nor a pause holds suggestions back.
+    var isActive: Bool {
+        isGloballyEnabled && !isTemporarilyPaused
+    }
+
+    /// Turning on also ends a pause; otherwise the switch would do nothing during one.
+    func setActive(_ active: Bool) {
+        if active {
+            enableGhostype()
+        } else {
+            setGloballyEnabled(false)
+        }
     }
 
     var pauseStatusText: String? {
@@ -1738,11 +1798,7 @@ final class SuggestionSettingsModel: ObservableObject {
     /// Convenience used by the hotkey callback. Wrapping the flip here keeps the InputMonitor
     /// closure trivial and gives the menu bar / tests a single entry point.
     func toggleGloballyEnabled() {
-        if isTemporarilyPaused || !isGloballyEnabled {
-            enableGhostype()
-        } else {
-            setGloballyEnabled(false)
-        }
+        setActive(!isActive)
     }
 
     /// Returns the user-facing name of the shortcut action already bound to `(keyCode, modifiers)`,

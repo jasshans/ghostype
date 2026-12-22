@@ -401,6 +401,106 @@ final class SuggestionCoordinatorTypingPredictionTests: XCTestCase {
         XCTAssertEqual(rig.interactionState.activeSession?.remainingText, "everyone the updated report")
     }
 
+    // MARK: - Requests started on the key, before the host publishes it
+
+    /// The everyday path: the first key starts a speculative request, and typing on along its answer
+    /// must keep that one request running once the host has published the first key.
+    func testMatchingKeyAfterAPublishedSpeculationKeepsTheSameRequest() async {
+        let engine = ControlledTypingEngine()
+        let rig = makeRig(engine, streaming: true, engineKind: .llamaOpenSource)
+        defer { rig.coordinator.stop(); engine.finishAll() }
+        type("y", in: rig)
+        await waitUntil { engine.requests.count == 1 }
+        XCTAssertEqual(engine.requests[0].prefixText, "I'll send y")
+        publish("I'll send y", in: rig)
+        await waitUntil { rig.coordinator.typingPrediction != nil }
+        engine.emit("ou the")
+        await waitUntil { rig.overlayController.state.isVisible }
+
+        type("o", in: rig)
+        publish("I'll send yo", in: rig)
+        engine.finish("ou the report")
+        await waitUntil { rig.interactionState.activeSession?.remainingText == "u the report" }
+        XCTAssertEqual(engine.requests.count, 1)
+    }
+
+    /// Chromium publishes a typed space as U+00A0 and rewrites it as a plain space on the next key.
+    func testNonBreakingSpacePublicationDoesNotDefeatSpeculation() async {
+        let engine = ControlledTypingEngine()
+        let rig = makeRig(engine, predictAhead: false, engineKind: .llamaOpenSource)
+        defer { rig.coordinator.stop(); engine.finishAll() }
+        publish("I'll send", in: rig)
+        type(" ", in: rig)
+        await waitUntil { engine.requests.count == 1 }
+        publish("I'll send\u{A0}", in: rig)
+        await waitUntil { rig.coordinator.isSpeculationPublished }
+
+        type("y", in: rig)
+        await waitUntil { engine.requests.count == 2 }
+        XCTAssertEqual(engine.requests[1].prefixText, "I'll send y")
+        publish("I'll send y", in: rig)
+        await waitUntil { rig.coordinator.isSpeculationPublished }
+        engine.finish("ou the report", request: 1)
+        await waitUntil { rig.interactionState.activeSession != nil }
+        XCTAssertEqual(engine.requests.count, 2)
+    }
+
+    /// Words that stream in before the host publishes the key must not end the stream.
+    func testStreamContinuesWhenItsFirstWordsBeatThePublication() async {
+        let engine = ControlledTypingEngine()
+        let rig = makeRig(engine, streaming: true, predictAhead: false, engineKind: .llamaOpenSource)
+        defer { rig.coordinator.stop(); engine.finishAll() }
+        type("y", in: rig)
+        await waitUntil { engine.requests.count == 1 }
+        engine.emit("ou")
+        await Task.yield()
+        publish("I'll send y", in: rig)
+        await waitUntil { rig.coordinator.isSpeculationPublished }
+        engine.emit("ou the report")
+        await waitUntil { rig.overlayController.state.isVisible }
+        XCTAssertEqual(rig.interactionState.activeSession?.remainingText.hasPrefix("ou"), true)
+    }
+
+    /// Autocorrect can rewrite the text after the host published it as typed. Nothing would deliver
+    /// an answer held at that point, so the new text needs its own request.
+    func testTextRewrittenAfterPublicationIsRequestedAgain() async {
+        let engine = ControlledTypingEngine()
+        let rig = makeRig(engine, predictAhead: false, engineKind: .llamaOpenSource)
+        defer { rig.coordinator.stop(); engine.finishAll() }
+        type("y", in: rig)
+        await waitUntil { engine.requests.count == 1 }
+        publish("I'll send y", in: rig)
+        await waitUntil { rig.coordinator.isSpeculationPublished }
+        publish("I’ll send Y", in: rig)
+        engine.finish("ou the report")
+        await waitUntil { engine.requests.count == 2 }
+        XCTAssertEqual(engine.requests[1].prefixText, "I’ll send Y")
+        XCTAssertNil(rig.coordinator.heldSpeculativeResult)
+    }
+
+    /// The prefetch for the words after the ghost runs on the same engine as the visible request.
+    func testANewRequestCancelsThePrefetchAndDropsItsText() async {
+        let engine = ControlledTypingEngine()
+        let rig = makeRig(engine, engineKind: .llamaOpenSource)
+        defer { rig.coordinator.stop(); engine.finishAll() }
+        rig.coordinator.schedulePrediction()
+        await waitUntil { engine.requests.count == 1 }
+        engine.finish("you it")
+        await waitUntil { rig.interactionState.activeSession != nil }
+        type("y", in: rig)
+        await waitUntil { engine.requests.count == 2 }
+        XCTAssertEqual(rig.coordinator.continuationPrefetchTask?.isCancelled, false)
+
+        type("x", in: rig)
+        await waitUntil { engine.requests.count == 3 }
+        XCTAssertEqual(rig.coordinator.continuationPrefetchTask?.isCancelled, true)
+        let prefetched = engine.requests[1].context
+        engine.finish(" on Mon", request: 1)
+        await rig.coordinator.continuationPrefetchTask?.value
+        XCTAssertNil(rig.coordinator.suggestionAnchorCache.remainder(
+            identityKey: prefetched.suggestionSessionIdentityKey, precedingText: prefetched.precedingText))
+    }
+
     private func makeRig(_ engine: ControlledTypingEngine, streaming: Bool = false, predictAhead: Bool = true,
                          engineKind: SuggestionEngineKind = .appleIntelligence, trailingText: String = "",
                          suggestWithinWords: Bool = true) -> CoordinatorRig {

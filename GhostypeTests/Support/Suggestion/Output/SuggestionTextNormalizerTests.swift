@@ -139,6 +139,8 @@ final class SuggestionTextNormalizerTests: XCTestCase {
             Case(name: "empty field", precedingText: "", raw: "\nHello", expected: "Hello"),
             Case(name: "binding punctuation", precedingText: "Hello", raw: "\n, world", expected: ", world"),
             Case(name: "opening bracket", precedingText: "(", raw: "\nhello", expected: "hello"),
+            Case(name: "hyphenated word", precedingText: "state-of-the-", raw: "\nart design", expected: "art design"),
+            Case(name: "path", precedingText: "docs/", raw: "\nreadme", expected: "readme"),
             Case(name: "Japanese continuation", precedingText: "今日は", raw: "\n良い天気", expected: "良い天気"),
             Case(name: "CJK punctuation", precedingText: "今日は", raw: "\n、良い天気", expected: "、良い天気"),
             Case(name: "prompt then prefix echo is a suffix", precedingText: "sched",

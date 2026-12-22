@@ -38,9 +38,10 @@ final class FocusTracker {
     private let snapshotResolver: FocusSnapshotResolver
 
     private var timer: Timer?
+    private var activationObserver: NSObjectProtocol?
     /// The interval the running `timer` was created with, so idle-backoff transitions can re-arm it
     /// only when the effective interval actually changes (no per-keystroke timer churn while active).
-    private var scheduledInterval: TimeInterval?
+    private(set) var scheduledInterval: TimeInterval?
     private var pollSequence = 0
     private var focusChangeSequence: UInt64 = 0
     private var lastFocusedInputSignature: FocusedInputPollingSignature?
@@ -122,6 +123,15 @@ final class FocusTracker {
         // resulting effective interval.
         refreshNow()
         scheduleTimer()
+        // Cmd+Tab moves typing to another app without a click.
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            MainActor.assumeIsolated { self.forgetUnsupportedFocus() }
+        }
     }
 
     /// Stops polling while leaving the most recent snapshot available to callers.
@@ -130,6 +140,10 @@ final class FocusTracker {
         timer?.invalidate()
         timer = nil
         scheduledInterval = nil
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+        }
+        activationObserver = nil
     }
 
     /// The interval the poll timer should currently run at: the base interval stretched by idle
@@ -215,9 +229,18 @@ final class FocusTracker {
         snapshotResolver.invalidateStaticRunWalkCache()
     }
 
-    /// Drops the remembered empty page search so the next capture searches again.
+    /// Drops the remembered empty page search so the next capture searches again, and soon: a click
+    /// or an app switch may have moved typing into a field an idle-slowed poll would find 1.5 s late.
     func forgetUnsupportedFocus() {
         snapshotResolver.forgetUnsupportedFocus()
+        resumeActivePolling()
+    }
+
+    /// Returns an idle-slowed poll to full cadence without reading Accessibility here, so it is safe
+    /// inside an event-tap callback.
+    func resumeActivePolling() {
+        backoff.reset()
+        rescheduleTimerIfIntervalChanged()
     }
 
     /// Timer entry point: capture once, fold the result into idle backoff, then re-arm the timer at

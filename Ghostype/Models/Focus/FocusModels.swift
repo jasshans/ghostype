@@ -525,9 +525,9 @@ nonisolated struct FocusedInputSnapshot: Equatable {
         )
     }
 
-    /// Builds the content signature. A static helper so both the initializer and the doc
-    /// comment below share one definition of the format.
-    private static func makeContentSignature(
+    /// Builds the content signature, shared with `FocusedInputContext`. Chromium stores a space typed
+    /// at the end of a line as U+00A0 until the next character arrives; both are the same keystroke.
+    static func makeContentSignature(
         selection: NSRange,
         precedingText: String,
         trailingText: String,
@@ -541,7 +541,7 @@ nonisolated struct FocusedInputSnapshot: Equatable {
             trailingText,
             trailingTextUnavailable ? "trailing-unknown" : "trailing-known",
             isSecure ? "secure" : "plain"
-        ].joined(separator: "::")
+        ].joined(separator: "::").replacingOccurrences(of: "\u{00A0}", with: " ")
     }
 
     var identity: FocusedInputIdentity {

@@ -528,6 +528,36 @@ final class SuggestionCoordinatorAcceptanceTests: SuggestionCoordinatorRigTestCa
         XCTAssertEqual(rig.interactionState.activeSession?.fullText, "from here on")
     }
 
+    /// The second of two quick accepts lands before the host published the first word. The next
+    /// request and the echo guard must still count that word.
+    func test_quickSecondAcceptBuildsOnTheUnpublishedFirstWord() {
+        let rig = retained(makeCoordinatorRig(
+            snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "I think ")
+        ))
+        startVisibleSession(in: rig, fullText: "we should")
+
+        XCTAssertTrue(rig.coordinator.acceptCurrentSuggestion())
+        XCTAssertTrue(rig.coordinator.acceptCurrentSuggestion())
+
+        XCTAssertEqual(rig.inserter.insertedChunks.joined(), "we should")
+        XCTAssertEqual(rig.coordinator.lastAcceptedTail?.precedingText, "I think we")
+        XCTAssertEqual(rig.coordinator.pendingSpeculativeContext?.precedingText, "I think we should")
+    }
+
+    /// Code keeps straight quotes even when macOS smart quotes are on.
+    func test_smartQuotesStayOutOfCodeEditorsAndTerminals() {
+        let rig = retained(makeCoordinatorRig())
+        rig.coordinator.userDefaults.set(true, forKey: SmartQuoteSubstitution.defaultsKey)
+        func quoted(_ bundleIdentifier: String) -> String {
+            let field = GhostypeTestFixtures.focusedInputSnapshot(bundleIdentifier: bundleIdentifier, precedingText: "print(")
+            return rig.coordinator.smartQuoted("\"hi\")", context: FocusedInputContext(snapshot: field, generation: 1))
+        }
+
+        XCTAssertEqual(quoted("com.apple.Notes"), "“hi”)")
+        XCTAssertEqual(quoted("com.apple.dt.Xcode"), "\"hi\")")
+        XCTAssertEqual(quoted("com.apple.Terminal"), "\"hi\")")
+    }
+
     /// Without the signature exemption, a stale-generation result must keep being dropped.
     func test_applyStillDropsStaleResultsWithoutSpeculativeSignature() async {
         let rig = retained(makeCoordinatorRig(

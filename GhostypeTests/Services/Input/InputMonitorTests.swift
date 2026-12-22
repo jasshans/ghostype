@@ -56,6 +56,37 @@ final class InputMonitorTests: XCTestCase {
         XCTAssertEqual(toggles, 1)
     }
 
+    // MARK: - Tap recovery
+
+    /// Enabling a tap during Secure Input silently does nothing, so one attempt left the observer dead.
+    func test_failedTapReenableIsRetriedInOneLoopUntilItHolds() async throws {
+        let monitor = makeMonitor()
+        var attempts = 0
+        let attempt: @MainActor () -> Bool? = {
+            attempts += 1
+            return attempts >= 5
+        }
+        monitor.keepReenabling("Test tap", everyMilliseconds: 1, attempt: attempt)
+        monitor.keepReenabling("Test tap", everyMilliseconds: 1, attempt: attempt)
+        XCTAssertEqual(attempts, 2)
+
+        for _ in 0..<200 where attempts < 5 { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(attempts, 5, "A second loop, or one that outlives success, would keep counting")
+    }
+
+    func test_tapReenableStopsOnceTheTapIsGone() async throws {
+        let monitor = makeMonitor()
+        var attempts = 0
+        monitor.keepReenabling("Test tap", everyMilliseconds: 1) {
+            attempts += 1
+            return attempts == 1 ? false : nil
+        }
+        for _ in 0..<200 where attempts < 2 { try await Task.sleep(nanoseconds: 5_000_000) }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(attempts, 2)
+    }
+
     // MARK: - Observer classification
 
     func test_observerClassifiesKeysByBehavior() {

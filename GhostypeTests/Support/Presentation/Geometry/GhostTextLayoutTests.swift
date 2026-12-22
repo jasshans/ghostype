@@ -172,6 +172,27 @@ final class GhostTextLayoutTests: XCTestCase {
         XCTAssertEqual(layout.rows[0].penX + layout.rows[0].width, 300, accuracy: 0.01)
     }
 
+    /// The accepted or typed word is in the host now: the rest keeps its place left of it instead of
+    /// sliding back to the old caret, over that word.
+    func testRightToLeftRowKeepsItsPlaceWhenTheTextBeforeItIsConsumed() throws {
+        let word = "שלום"
+        func row(consumed: Int) throws -> GhostTextLayout.Row {
+            let layout = try XCTUnwrap(GhostTextLayout.make(GhostTextLayout.Input(
+                fullText: word + " עולם", consumedUTF16: consumed, font: menlo,
+                anchorTopLeft: CGPoint(x: 300, y: 200), boxHeight: 16, baselineOffsetFromTop: 13,
+                wrapBand: 100...400, isRightToLeft: true
+            )))
+            return try XCTUnwrap(layout.rows.first)
+        }
+        let before = try row(consumed: 0)
+        let after = try row(consumed: word.utf16.count)
+        XCTAssertEqual(after.text, " עולם")
+        XCTAssertEqual(after.penX, before.penX, accuracy: 0.01)
+        XCTAssertEqual(before.leadingX(isRightToLeft: true), 300, accuracy: 0.01)
+        XCTAssertEqual(after.leadingX(isRightToLeft: true), 300 - width(word), accuracy: 0.01)
+        XCTAssertEqual(after.leadingX(isRightToLeft: false), after.penX)
+    }
+
     /// VS Code's Search field: 199pt wide, the text fits after the caret but the Tab pill does not, and
     /// a single-line field cannot wrap. The ghost is shown without its hint rather than declined.
     func testNarrowSingleRowFieldDropsTheKeycapInsteadOfDeclining() {

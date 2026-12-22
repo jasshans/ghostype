@@ -151,8 +151,11 @@ nonisolated enum GhostSpaceBoundary {
         // After whitespace or a line break the user (or the host) already supplied the boundary, and
         // a completion opening with a line break needs none.
         guard !last.isWhitespace, !first.isWhitespace else { return false }
-        guard !openingCharacters.contains(last) else { return false }
-        guard !bindingPunctuation.contains(first) else { return false }
+        // When the model wrote the space itself, a quote, dash or slash is ordinary text on either
+        // side of it (`said, "I will`, `plan - we`, `- Buy milk`).
+        let isNewWord = boundary == .newWord
+        guard !openingCharacters.contains(last) || (isNewWord && (last == "-" || last == "/")) else { return false }
+        guard !(isNewWord ? attachingPunctuation : bindingPunctuation).contains(first) else { return false }
         // A colon between digits is a ratio or a time ("1:1", "10:30"), not a clause boundary.
         if last == ":", first.isNumber, precedingText.dropLast().last?.isNumber == true {
             return false
@@ -162,7 +165,7 @@ nonisolated enum GhostSpaceBoundary {
         if last == "\"", precedingText.filter({ $0 == "\"" }).count % 2 == 1 {
             return false
         }
-        if boundary == .newWord {
+        if isNewWord {
             return true
         }
         // Unknown boundary: word characters on both sides take a space, except the shapes that are

@@ -257,9 +257,9 @@ struct HomePaneView: View {
     private var powerCard: some View {
         HomeStatusCard(
             systemImage: "power",
-            tint: suggestionSettings.isGloballyEnabled ? .green : .gray,
+            tint: suggestionSettings.isActive ? .green : .gray,
             title: "Ghostype",
-            caption: suggestionSettings.isGloballyEnabled ? "Active" : "Paused"
+            caption: suggestionSettings.isActive ? "Active" : "Paused"
         ) {
             Toggle("", isOn: globallyEnabledBinding)
                 .toggleStyle(.switch)
@@ -338,8 +338,8 @@ struct HomePaneView: View {
 
     private var globallyEnabledBinding: Binding<Bool> {
         Binding(
-            get: { suggestionSettings.isGloballyEnabled },
-            set: { suggestionSettings.setGloballyEnabled($0) }
+            get: { suggestionSettings.isActive },
+            set: { suggestionSettings.setActive($0) }
         )
     }
 

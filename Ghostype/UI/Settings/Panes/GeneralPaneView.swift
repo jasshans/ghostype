@@ -196,8 +196,8 @@ struct GeneralPaneView: View {
 
     private var globallyEnabledBinding: Binding<Bool> {
         Binding(
-            get: { suggestionSettings.isGloballyEnabled },
-            set: { suggestionSettings.setGloballyEnabled($0) }
+            get: { suggestionSettings.isActive },
+            set: { suggestionSettings.setActive($0) }
         )
     }
 

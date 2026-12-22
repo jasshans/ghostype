@@ -160,4 +160,17 @@ final class GhostSpaceBoundaryTests: XCTestCase {
         XCTAssertEqual(adjusted("hello", after: "she said \""), "hello")
         XCTAssertEqual(adjusted("and left", after: "she said \"hello\""), " and left")
     }
+
+    /// The model's own space before or after a quote, dash or slash was stripped, so accepting gave
+    /// `said,"I will` and `The plan- we go`.
+    func testTheModelsOwnSpaceSurvivesNextToQuotesDashesAndSlashes() {
+        XCTAssertEqual(exact(" \"I will call you back\"", after: "She said,"), " \"I will call you back\"")
+        XCTAssertEqual(exact(" - we go on Friday", after: "The plan"), " - we go on Friday")
+        XCTAssertEqual(exact(" \u{2014} which", after: "The plan"), " \u{2014} which")
+        XCTAssertEqual(exact(" / or", after: "and"), " / or")
+        XCTAssertEqual(exact(" Buy milk", after: "-"), " Buy milk")
+        XCTAssertEqual(exact(" we go", after: "The plan -"), " we go")
+        XCTAssertEqual(exact("known", after: "well-"), "known", "the model wrote these joined")
+        XCTAssertEqual(exact("'s report", after: "the team"), "'s report")
+    }
 }

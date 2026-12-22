@@ -114,6 +114,8 @@ final class InputMonitor {
     /// callback re-enables and the retry cadence keeps re-checking while the tap is wanted.
     private var acceptTapEnabled = false
     private var acceptTapRetryScheduled = false
+    /// Names of the other taps being retried; see `keepReenabling`.
+    private var tapsAwaitingReenable: Set<String> = []
 
     /// Dedicated consuming tap for the global-toggle hotkey. Lives independently of the accept tap
     /// because it must fire even when no suggestion is visible — and even when Ghostype is globally
@@ -529,6 +531,27 @@ final class InputMonitor {
         }
     }
 
+    /// Asks the system to run `tap` again and reports whether it does; nil when there is no tap.
+    private static func reenable(_ tap: CFMachPort?) -> Bool? {
+        guard let tap else { return nil }
+        CGEvent.tapEnable(tap: tap, enable: true)
+        return CGEvent.tapIsEnabled(tap: tap)
+    }
+
+    /// Repeats `attempt` until it succeeds or its tap is gone (nil), with one retry loop per `name`:
+    /// enabling a tap during Secure Input silently does nothing, and nothing else revives it.
+    func keepReenabling(_ name: String, everyMilliseconds interval: Int = 500, attempt: @escaping @MainActor () -> Bool?) {
+        guard attempt() == false, tapsAwaitingReenable.insert(name).inserted else { return }
+        GhostypeLogger.app.warning("\(name) still disabled after re-enable (Secure Input?); retrying")
+        Task { [weak self] in
+            repeat {
+                try? await Task.sleep(for: .milliseconds(interval))
+            } while attempt() == false
+            self?.tapsAwaitingReenable.remove(name)
+            GhostypeLogger.app.info("\(name) retry finished")
+        }
+    }
+
     private func installToggleTapIfNeeded() {
         guard toggleTap == nil else {
             return
@@ -628,12 +651,7 @@ final class InputMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             GhostypeLogger.app.warning("Toggle tap was disabled by system, re-enabling")
-            if let toggleTap {
-                CGEvent.tapEnable(tap: toggleTap, enable: true)
-                if !CGEvent.tapIsEnabled(tap: toggleTap) {
-                    GhostypeLogger.app.warning("Toggle tap still disabled after re-enable (Secure Input?)")
-                }
-            }
+            keepReenabling("Toggle tap") { [weak self] in Self.reenable(self?.toggleTap) }
             return Unmanaged.passUnretained(event)
 
         case .keyDown:
@@ -681,12 +699,7 @@ final class InputMonitor {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             GhostypeLogger.app.warning("Observer tap was disabled by system (\(Self.disableReason(type))), re-enabling")
-            if let observerTap {
-                CGEvent.tapEnable(tap: observerTap, enable: true)
-                if !CGEvent.tapIsEnabled(tap: observerTap) {
-                    GhostypeLogger.app.warning("Observer tap still disabled after re-enable (Secure Input?)")
-                }
-            }
+            keepReenabling("Observer tap") { [weak self] in Self.reenable(self?.observerTap) }
             return Unmanaged.passUnretained(event)
 
         case .keyDown:

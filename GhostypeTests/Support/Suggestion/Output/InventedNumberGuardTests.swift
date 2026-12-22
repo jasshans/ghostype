@@ -31,4 +31,19 @@ final class InventedNumberGuardTests: XCTestCase {
             isFinal: true, spellingAssessment: { _ in .known })
         XCTAssertEqual(decision, .suppress(.inventedNumber))
     }
+
+    func testNumericDatesAndYearRangesStayEligible() {
+        XCTAssertFalse(invented("Your stay starts", " on 21.10.2026 at noon"))
+        XCTAssertFalse(invented("Date:", " 2024-10-21"))
+        XCTAssertFalse(invented("It ran", " from 2019-2023"))
+        XCTAssertFalse(invented("From 2019 - ", "2023"), "the range may start before the caret")
+    }
+
+    /// The whole run has to be a date, so a phone number with a date-like part is still a guess.
+    func testNumbersThatOnlyContainADateLikePartAreSuppressed() {
+        XCTAssertTrue(invented("Call ", "0044 21.10.2026"))
+        XCTAssertTrue(invented("Call 0770 ", "21-10-2026"))
+        XCTAssertTrue(invented("Ref ", "45.13.2026"))
+        XCTAssertTrue(invented("Ref ", "2019 2023"))
+    }
 }
