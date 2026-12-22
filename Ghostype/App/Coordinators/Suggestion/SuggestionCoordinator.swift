@@ -359,12 +359,16 @@ final class SuggestionCoordinator: ObservableObject {
             .store(in: &cancellables)
 
         permissionManager.inputMonitoringGrantedPublisher
+            // `@Published` emits in willSet; deliver after the store so the handler reads the new value.
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.handlePermissionChange()
             }
             .store(in: &cancellables)
 
         permissionManager.screenRecordingGrantedPublisher
+            // `@Published` emits in willSet; deliver after the store so the handler reads the new value.
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.handlePermissionChange()
             }

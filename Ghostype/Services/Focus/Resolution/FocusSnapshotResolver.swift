@@ -118,6 +118,11 @@ struct FocusSnapshotResolver {
         staticRunWalkThrottle.invalidate()
     }
 
+    /// Called on every mouse click: see `UnsupportedFocusThrottle`.
+    func forgetUnsupportedFocus() {
+        unsupportedFocusThrottle.invalidate()
+    }
+
     /// Resolves the best editable candidate around the focused AX node and materializes a focus snapshot.
     ///
     /// `focusChangeSequence` is a monotonic counter owned by `FocusTracker`. The resolver threads

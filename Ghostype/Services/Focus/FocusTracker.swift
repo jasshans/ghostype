@@ -215,6 +215,11 @@ final class FocusTracker {
         snapshotResolver.invalidateStaticRunWalkCache()
     }
 
+    /// Drops the remembered empty page search so the next capture searches again.
+    func forgetUnsupportedFocus() {
+        snapshotResolver.forgetUnsupportedFocus()
+    }
+
     /// Timer entry point: capture once, fold the result into idle backoff, then re-arm the timer at
     /// the backoff-derived interval.
     ///

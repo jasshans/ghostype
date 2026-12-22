@@ -105,6 +105,7 @@ struct ActiveSuggestionSession: Equatable, Sendable {
             showFollowingWords: showFollowingWords,
             consumedCharacterCount: self.consumedCharacterCount + max(consumedCharacters, 0),
             latency: latency,
+            alternatives: alternatives,
             kind: kind
         )
     }
@@ -119,6 +120,7 @@ struct ActiveSuggestionSession: Equatable, Sendable {
             showFollowingWords: showFollowingWords,
             consumedCharacterCount: consumedCharacters,
             latency: latency,
+            alternatives: alternatives,
             kind: kind
         )
     }
@@ -135,6 +137,7 @@ struct ActiveSuggestionSession: Equatable, Sendable {
             showFollowingWords: showFollowingWords,
             consumedCharacterCount: consumedCharacterCount,
             latency: latency,
+            alternatives: alternatives,
             kind: kind
         )
     }
