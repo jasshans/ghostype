@@ -36,7 +36,7 @@ enum HuggingFaceAPIClient {
             URLQueryItem(name: "sort", value: "downloads"),
             URLQueryItem(name: "direction", value: "-1"),
             URLQueryItem(name: "limit", value: String(limit)),
-            URLQueryItem(name: "offset", value: String(offset))
+            URLQueryItem(name: "skip", value: String(offset))
         ]
         guard let url = components.url else {
             throw APIError.invalidURL

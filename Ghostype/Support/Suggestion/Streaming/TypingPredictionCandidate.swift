@@ -31,19 +31,23 @@ nonisolated struct TypingPredictionCandidate {
         guard !snapshot.isSecure, snapshot.selection.length == 0,
               SuggestionContinuationPlan.sameFocusedField(snapshot, context: context),
               snapshot.trailingText == context.trailingText,
-              snapshot.precedingText.hasPrefix(context.precedingText) else { return false }
-        // Equivalent to `(context.precedingText + typedText).hasPrefix(snapshot.precedingText)`
-        // given the guard above, but without allocating the concatenated string: the snapshot's
-        // prefix is the context's prefix plus the newly published tail, which the typed text
-        // must cover.
-        let newlyPublished = snapshot.precedingText.dropFirst(context.precedingText.count)
-        guard typedText.hasPrefix(newlyPublished) else { return false }
-        let published = snapshot.precedingText.utf16.count - context.precedingText.utf16.count
-        return snapshot.selection.location == context.selection.location + published
+              let newlyPublished = publishedText(in: snapshot),
+              typedText.hasPrefix(newlyPublished) else { return false }
+        // Once the capture is a window, its caret location may be relative to the window or to the
+        // whole document, so it proves nothing there.
+        return snapshot.precedingTextMayBeTruncated
+            || snapshot.selection.location == context.selection.location + newlyPublished.utf16.count
     }
 
     func isPublished(in snapshot: FocusedInputSnapshot) -> Bool {
-        accepts(snapshot) && snapshot.precedingText == context.precedingText + typedText
+        accepts(snapshot) && publishedText(in: snapshot)?.count == typedText.count
+    }
+
+    private func publishedText(in snapshot: FocusedInputSnapshot) -> Substring? {
+        SlidingTextWindow.appendedText(
+            live: snapshot.precedingText, base: context.precedingText,
+            maximumAppendedUTF16: typedText.utf16.count
+        )
     }
 
     /// A short grace period lets the tokens catch up with typing. It starts at the first uncovered

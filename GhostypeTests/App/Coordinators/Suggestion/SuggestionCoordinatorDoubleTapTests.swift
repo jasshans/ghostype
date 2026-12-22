@@ -42,6 +42,8 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
         defer { rig.coordinator.stop() }
 
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
+        XCTAssertTrue(rig.inputMonitor.shouldConsumeAcceptKeyProvider(),
+                      "The ghost is hidden until the host reports its caret, but the next Tab is still Ghostype's")
         clock.now += 0.1
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
 

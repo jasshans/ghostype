@@ -68,7 +68,10 @@ struct TypingHistorySectionView: View {
             ) {
                 Button(deleteAllConfirmationTitle, role: .destructive) { store.deleteAll() }
             } message: {
-                Text("This removes every recorded and imported entry and its encryption key. It can't be undone.")
+                Text(
+                    "This removes every recorded and imported entry and its encryption key. It can't be undone. " +
+                        "Phrases Ghostype learned from your typing stay in Suggestion Memory; \"Clear memory…\" removes those."
+                )
             }
         }
     }

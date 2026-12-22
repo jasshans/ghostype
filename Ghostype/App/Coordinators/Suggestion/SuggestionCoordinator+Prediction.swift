@@ -425,7 +425,8 @@ extension SuggestionCoordinator {
     /// suggestion. It is fire-and-forget, and a stale answer is simply a cache entry the live text
     /// never matches.
     func prefetchContinuation(after session: ActiveSuggestionSession, rawContext: FocusedInputSnapshot) {
-        guard !userDefaults.bool(forKey: Self.continuationPrefetchDisabledDefaultsKey) else { return }
+        guard !userDefaults.bool(forKey: Self.continuationPrefetchDisabledDefaultsKey),
+              settingsSnapshot.selectedEngine != .openAICompatible else { return }
         guard !hasPrefetchedContinuation, case .continuation = session.kind else { return }
         let remaining = session.remainingText
         guard !remaining.isEmpty, remaining.count <= Self.continuationPrefetchRemainingCharacters else { return }
@@ -443,7 +444,7 @@ extension SuggestionCoordinator {
         hasPrefetchedContinuation = true
 
         let context = interactionState.materializeContext(from: optimistic)
-        let identityKey = context.focusedInputIdentityKey
+        let identityKey = context.suggestionSessionIdentityKey
         let precedingText = context.precedingText
         let requestBuildResult = SuggestionRequestFactory.buildRequest(
             context: context,
@@ -896,20 +897,7 @@ extension SuggestionCoordinator {
         }
 
         guard isPaidOffSpeculation || liveContext.generation == result.generation else {
-
-            // Lifecycle discards are counted under their own reasons so `generated` always equals
-            // `shown` plus the suppression histogram; without this, every drop here silently
-            // inflated the generated count against the others.
-            qualityMetricsStore.recordSuppressed(reason: "discardedStaleContext")
-            logStage(
-                "stale-drop",
-                workID: workID,
-                generation: result.generation,
-                message: "Dropped stale result because live generation is \(liveContext.generation).",
-                rawOutput: result.rawText,
-                normalizedOutput: result.text
-            )
-            hideOverlay(reason: "Overlay hidden because a stale result was dropped.")
+            dropOrHoldStaleResult(result, workID: workID, liveContext: liveContext, acceptedTail: pendingAcceptedTail)
             return
         }
 
@@ -1292,6 +1280,46 @@ extension SuggestionCoordinator {
                 normalizedOutput: reconciledSession.remainingText
             )
         }
+        // The ghost owns Tab itself again; close the window `hideOverlayAwaitingCaret` opened.
+        if overlayState.isVisible { flushQueuedPostExhaustionAcceptIfNeeded() }
+    }
+
+    /// The live text is not the text `result` was built for.
+    private func dropOrHoldStaleResult(
+        _ result: SuggestionResult,
+        workID: UInt64,
+        liveContext: FocusedInputContext,
+        acceptedTail: AcceptedSuggestionTail?
+    ) {
+        // A fast answer (typing history, a warm model) can beat the host's publish. Dropping it
+        // left the field blank until the next key, because the publish poll then stands down
+        // for a request that is no longer running. Keep it for the poll to deliver.
+        if let expected = pendingSpeculativeContext, expected.generation == result.generation,
+           expected.sessionIdentity == liveContext.sessionIdentity {
+            heldSpeculativeResult = (result, workID)
+            lastAcceptedTail = acceptedTail
+            logStage(
+                "speculation-held",
+                workID: workID,
+                generation: result.generation,
+                message: "Holding a speculative result until the host publishes the text it was built for."
+            )
+            return
+        }
+
+        // Lifecycle discards are counted under their own reasons so `generated` always equals
+        // `shown` plus the suppression histogram; without this, every drop here silently
+        // inflated the generated count against the others.
+        qualityMetricsStore.recordSuppressed(reason: "discardedStaleContext")
+        logStage(
+            "stale-drop",
+            workID: workID,
+            generation: result.generation,
+            message: "Dropped stale result because live generation is \(liveContext.generation).",
+            rawOutput: result.rawText,
+            normalizedOutput: result.text
+        )
+        hideOverlay(reason: "Overlay hidden because a stale result was dropped.")
     }
 
     /// Keeps a native correction offer on screen only while the field is unchanged. A correction is

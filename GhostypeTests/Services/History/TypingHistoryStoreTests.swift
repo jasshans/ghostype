@@ -226,6 +226,25 @@ final class TypingHistoryStoreTests: XCTestCase {
         return FocusSnapshot(applicationName: "Mail", bundleIdentifier: app, capability: .supported, context: input)
     }
 
+    /// Typed text also feeds suggestion memory: every message counts, and no secret gets through.
+    func test_learnsEachMessageInAComposerWithoutSecrets() {
+        let store = makeStore()
+        store.setRecording(true)
+        var learned: [String] = []
+        store.onDidFinishRecording = { text, _ in learned.append(text) }
+
+        store.observe(focus("", element: "composer")) { true }
+        store.observe(focus("Hey, are we still on for lunch tomorrow?", element: "composer")) { true }
+        store.observe(focus("", element: "composer")) { true }
+        store.observe(focus("The key is sk-abcdefghijklmnopqrstuvwxyz123456 ok", element: "composer")) { true }
+        store.observe(focus("", element: "other")) { true }
+
+        XCTAssertEqual(learned.count, 2)
+        XCTAssertEqual(learned.first, "Hey, are we still on for lunch tomorrow?")
+        XCTAssertTrue(learned.last?.contains("[redacted]") == true)
+        XCTAssertFalse(learned.last?.contains("sk-abc") == true)
+    }
+
     func test_recordingCapturesAFieldOnceFocusMovesOn() {
         let store = makeStore()
         store.setRecording(true)

@@ -33,6 +33,8 @@ final class OpenAICompatibleAPIClient {
     private let session: URLSession
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
+    /// Servers and models that refuse `reasoning_effort`, so only the first request is sent twice.
+    private var withoutReasoningEffort: Set<String> = []
 
     init(session: URLSession = .shared) {
         self.session = session
@@ -92,14 +94,23 @@ final class OpenAICompatibleAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         applyHeaders(to: &request, apiKey: apiKey)
+        let endpointKey = "\(configuration.apiURL(path: "")) \(configuration.modelName)"
+        let sendsReasoningEffort = configuration.apiMode == .chatCompletions && !withoutReasoningEffort.contains(endpointKey)
         request.httpBody = try requestBody(
-            mode: configuration.apiMode,
-            model: configuration.modelName,
-            prompt: prompt,
-            options: options
+            configuration: configuration, prompt: prompt, options: options, sendsReasoningEffort: sendsReasoningEffort
         )
 
-        let (bytes, response) = try await session.bytes(for: request)
+        var (bytes, response) = try await session.bytes(for: request)
+        if sendsReasoningEffort, (response as? HTTPURLResponse)?.statusCode == 400 {
+            // Some servers reject the parameter for models that do not reason.
+            bytes.task.cancel()
+            request.httpBody = try requestBody(
+                configuration: configuration, prompt: prompt, options: options, sendsReasoningEffort: false
+            )
+            (bytes, response) = try await session.bytes(for: request)
+            try Self.validate(response)
+            withoutReasoningEffort.insert(endpointKey)
+        }
         try Self.validate(response)
 
         var accumulated = ""
@@ -133,16 +144,19 @@ final class OpenAICompatibleAPIClient {
     }
 
     private func requestBody(
-        mode: OpenAICompatibleAPIMode,
-        model: String,
+        configuration: OpenAICompatibleEndpointConfiguration,
         prompt: String,
-        options: OpenAICompatibleGenerationOptions
+        options: OpenAICompatibleGenerationOptions,
+        sendsReasoningEffort: Bool
     ) throws -> Data {
-        switch mode {
+        let model = configuration.modelName
+        switch configuration.apiMode {
         case .completions:
             return try encoder.encode(CompletionRequest(model: model, prompt: prompt, options: options))
         case .chatCompletions:
-            return try encoder.encode(ChatCompletionRequest(model: model, prompt: prompt, options: options))
+            var body = ChatCompletionRequest(model: model, prompt: prompt, options: options)
+            if !sendsReasoningEffort { body.reasoningEffort = nil }
+            return try encoder.encode(body)
         }
     }
 
@@ -343,9 +357,9 @@ private nonisolated struct ChatCompletionRequest: Encodable {
     let topP: Double
     /// Autocomplete needs visible continuation tokens immediately. Reasoning-capable local models
     /// can otherwise spend Ghostype's entire short token budget on an invisible thinking channel.
-    /// `reasoning_effort` is part of the OpenAI-compatible chat surface and is ignored by models
-    /// that do not expose reasoning.
-    let reasoningEffort = "none"
+    /// `reasoning_effort` is part of the OpenAI-compatible chat surface. Most servers ignore it for
+    /// models that do not expose reasoning; nil leaves it out for the ones that answer 400.
+    var reasoningEffort: String? = "none"
 
     init(model: String, prompt: String, options: OpenAICompatibleGenerationOptions) {
         self.model = model

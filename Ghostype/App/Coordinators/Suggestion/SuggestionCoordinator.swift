@@ -205,7 +205,14 @@ final class SuggestionCoordinator: ObservableObject {
     /// Expected post-acceptance context. A speculative result may predate the live generation
     /// only when both its writing session and exact text match. A matching draft in a different
     /// conversation must never receive this exemption. The host-publish poll shares that rule.
-    var pendingSpeculativeContext: FocusedInputContext?
+    var pendingSpeculativeContext: FocusedInputContext? {
+        didSet { heldSpeculativeResult = nil }
+    }
+
+    /// The answer for `pendingSpeculativeContext` when it arrived before the host published the
+    /// text it was built for. Shown once the publish poll confirms that text; it lives only as long
+    /// as the bet it answers.
+    var heldSpeculativeResult: (result: SuggestionResult, workID: UInt64)?
 
     /// One bounded next-word request can outlive consumption of its source word. It has its own
     /// work identity so accepting a correction does not cancel the answer being prepared for it.

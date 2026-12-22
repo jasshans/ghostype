@@ -602,6 +602,10 @@ extension SuggestionCoordinator {
                     generation: latestGenerationNumber,
                     message: "Host published exactly the speculated text; keeping the in-flight generation."
                 )
+                if let held = heldSpeculativeResult {
+                    heldSpeculativeResult = nil
+                    Task { await self.apply(result: held.result, workID: held.workID) }
+                }
                 return
             }
             if let expected = pendingSpeculativeContext, let published = currentContext {

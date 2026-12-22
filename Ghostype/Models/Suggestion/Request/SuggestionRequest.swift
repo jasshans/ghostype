@@ -90,6 +90,9 @@ struct SuggestionRequest: Equatable, Sendable {
     /// `RequestID.generate()` in `SuggestionRequestFactory`. Defaulted in the init so test fixtures
     /// that build requests directly do not need to change.
     let requestID: String
+    /// The engine the privacy rules were applied for. Only a request built for the endpoint leaves
+    /// out screen text, history, vocabulary and the text after the caret.
+    let builtForEngine: SuggestionEngineKind?
 
     init(
         context: FocusedInputContext,
@@ -116,7 +119,8 @@ struct SuggestionRequest: Equatable, Sendable {
         learnedVocabulary: [String] = [],
         isMultiLineEnabled: Bool,
         requestID: String = "req_unknown",
-        wordRange: SuggestionWordRange? = nil
+        wordRange: SuggestionWordRange? = nil,
+        builtForEngine: SuggestionEngineKind? = nil
     ) {
         self.context = context
         self.prefixText = prefixText
@@ -143,5 +147,6 @@ struct SuggestionRequest: Equatable, Sendable {
         self.isMultiLineEnabled = isMultiLineEnabled
         self.requestID = requestID
         self.wordRange = wordRange
+        self.builtForEngine = builtForEngine
     }
 }

@@ -282,11 +282,12 @@ final class EmojiPickerController {
         }
         let selected = matches[selectedIndex]
         let glyph = selected.glyph
-        let fallback = currentQuery.utf16.count + 1   // ":" + query
+        let typed = ":" + currentQuery
+        let focusSequence = captureFocusSequence
         recordUsage(for: selected)
         GhostypeLogger.suggestion.debug("emoji commit (key) glyph=\(glyph) query=\"\(currentQuery)\"")
         teardownCapture()
-        scheduleReplaceEmojiQuery(with: glyph, fallbackUTF16: fallback)
+        scheduleReplaceEmojiQuery(with: glyph, typed: typed, focusSequence: focusSequence)
     }
 
     /// Mode B: the passed-through closing `:`. The field will hold `:query:` once the colon lands, so
@@ -294,11 +295,12 @@ final class EmojiPickerController {
     private func commitClosingColon() {
         let query = currentQuery
         let match = bestMatchForClosingColon(query: query)
-        let fallback = query.utf16.count + 2   // ":" + query + ":"
+        let typed = ":" + query + ":"
+        let focusSequence = captureFocusSequence
         teardownCapture()
         guard let match else { return }   // no match: leave the literal ":query:" untouched
         recordUsage(for: match)
-        scheduleReplaceEmojiQuery(with: match.glyph, fallbackUTF16: fallback)
+        scheduleReplaceEmojiQuery(with: match.glyph, typed: typed, focusSequence: focusSequence)
     }
 
     /// Records a committed emoji against the user's usage history, keyed by its base primary alias so
@@ -371,25 +373,35 @@ final class EmojiPickerController {
     /// callback (EMOJI.md §4.4, §5.5). Posting them synchronously from the observer pass was the
     /// source of the flaky "panel vanished but no emoji landed" Enter/Tab commits; deferring also
     /// lets the field settle before we measure the run to delete.
-    private func scheduleReplaceEmojiQuery(with glyph: String, fallbackUTF16: Int) {
+    private func scheduleReplaceEmojiQuery(with glyph: String, typed: String, focusSequence: UInt64?) {
         DispatchQueue.main.async { [weak self] in
-            self?.replaceEmojiQuery(with: glyph, fallbackUTF16: fallbackUTF16)
+            self?.replaceEmojiQuery(with: glyph, typed: typed, focusSequence: focusSequence)
         }
     }
 
-    private func replaceEmojiQuery(with glyph: String, fallbackUTF16: Int) {
-        // Measure the literal run from the field and replace it. `trailingRunUTF16Length` returns nil
-        // when the field no longer ends in a `:query` run, so we fall back to the known typed length;
-        // that nil-check is what keeps a stray commit from deleting unrelated text. We deliberately do
-        // NOT force a fresh AX resolve + `focusChangeSequence` guard here: the resolve re-stamped the
-        // sequence and made the guard abort legitimate commits (the panel vanished with no emoji).
-        let preceding = focusModel.snapshot.context?.precedingText ?? ""
-        let measured = EmojiQueryRun.trailingRunUTF16Length(in: preceding)
-        let deleteCount = measured ?? fallbackUTF16
+    private func replaceEmojiQuery(with glyph: String, typed: String, focusSequence: UInt64?) {
+        // Only replace in the field the capture opened in. This reads the current snapshot on
+        // purpose: forcing a fresh AX resolve here re-stamped the sequence and aborted legitimate
+        // commits (the panel vanished with no emoji).
+        guard let focusSequence, let context = focusModel.snapshot.context,
+              context.focusChangeSequence == focusSequence else {
+            GhostypeLogger.suggestion.debug("emoji commit skipped: focus moved before the replace")
+            return
+        }
+        // Measure the literal run from the field, which host autocorrect may have reshaped. A run that
+        // is only the start of what was typed is the field lagging the last keys, not a shorter run:
+        // deleting that length left a stray ":" behind the emoji.
+        let preceding = context.precedingText
+        let measured = EmojiQueryRun.trailingRunUTF16Length(in: preceding).flatMap { length -> Int? in
+            let run = (preceding as NSString).substring(from: (preceding as NSString).length - length)
+            return typed.lowercased().hasPrefix(run.lowercased()) ? nil : length
+        }
         GhostypeLogger.suggestion.debug(
-            "emoji replace glyph=\(glyph) deleteUTF16=\(deleteCount) measured=\(measured != nil)"
+            "emoji replace glyph=\(glyph) typed=\(typed.count) measuredUTF16=\(measured ?? -1)"
         )
-        let characters = SyntheticReplacePlanner.characterCount(ofTrailingUTF16: deleteCount, in: preceding)
+        let characters = measured.map {
+            SyntheticReplacePlanner.characterCount(ofTrailingUTF16: $0, in: preceding)
+        } ?? typed.count
         _ = inserter.replace(deletingCharacterCount: characters, with: glyph)
         // Let the focus pipeline re-read the field so any pending suggestion uses the post-insertion
         // text instead of the stale `:query` we just removed.

@@ -324,6 +324,11 @@ struct GhostTextLayout: Equatable {
             alphanumerics.contains(Unicode.Scalar(text.character(at: index)) ?? " ")
         }
         guard isWordCharacter(suggested - 1), isWordCharacter(suggested) else { return suggested }
+        // Chinese, Japanese and Thai write words without spaces and wrap between characters.
+        let isInSpacelessScript = [suggested - 1, suggested].contains {
+            text.substring(with: text.rangeOfComposedCharacterSequence(at: $0)).first?.beginsSpacelessScriptWord == true
+        }
+        guard !isInSpacelessScript else { return suggested }
         var index = suggested - 1
         while index > start {
             if CharacterSet.whitespacesAndNewlines.contains(Unicode.Scalar(text.character(at: index - 1)) ?? "a") {

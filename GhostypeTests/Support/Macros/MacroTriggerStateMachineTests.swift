@@ -131,6 +131,14 @@ final class MacroTriggerStateMachineTests: XCTestCase {
         XCTAssertTrue(output.consumesKey)
     }
 
+    func test_escapeWithNothingOnScreen_cancelsAndReachesTheApp() {
+        var sut = MacroTriggerStateMachine()
+        openCapture(&sut)
+        let output = sut.reduce(.escape, hasInsertableResult: false)
+        XCTAssertEqual(output.actions, [.cancel])
+        XCTAssertFalse(output.consumesKey)
+    }
+
     func test_backspaceOnEmptyQuery_cancelsWithoutConsuming() {
         var sut = MacroTriggerStateMachine()
         openCapture(&sut)

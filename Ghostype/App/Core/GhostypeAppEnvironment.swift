@@ -458,7 +458,8 @@ final class GhostypeAppEnvironment {
                 guard let typingHistoryStore, let suggestionSettings, let permissionManager, let lowPowerModeMonitor else { return }
                 typingHistoryStore.observe(snapshot) {
                     let settings = suggestionSettings.snapshot
-                    return SuggestionAvailabilityEvaluator.disabledReason(
+                    // Text typed into Ghostype's own windows (the prompt preview) is not the user's writing.
+                    return snapshot.bundleIdentifier != Bundle.main.bundleIdentifier && SuggestionAvailabilityEvaluator.disabledReason(
                         globallyEnabled: settings.isGloballyEnabled,
                         temporarilyPaused: settings.isTemporarilyPaused,
                         isLowPowerModeActive: lowPowerModeMonitor.isLowPowerModeEnabled,
@@ -545,19 +546,20 @@ final class GhostypeAppEnvironment {
             runtimeModel.$availableModels.map { _ in () }.eraseToAnyPublisher()
         ]
 
+        let apply = { [weak self] in
+            guard let self else { return }
+            Self.applyPowerProfile(
+                isPluggedIn: self.powerSourceMonitor.isPluggedIn,
+                runtimeModel: self.runtimeModel,
+                suggestionSettings: self.suggestionSettings,
+                availability: self.foundationModelAvailabilityService
+            )
+        }
+        apply()
+        // `@Published` emits before the property changes, and `apply` reads the properties.
         Publishers.MergeMany(triggers)
-            .sink { [weak self] _ in
-                guard let self else {
-                    return
-                }
-
-                Self.applyPowerProfile(
-                    isPluggedIn: self.powerSourceMonitor.isPluggedIn,
-                    runtimeModel: self.runtimeModel,
-                    suggestionSettings: self.suggestionSettings,
-                    availability: self.foundationModelAvailabilityService
-                )
-            }
+            .receive(on: DispatchQueue.main)
+            .sink { _ in apply() }
             .store(in: &cancellables)
     }
 
@@ -587,13 +589,12 @@ final class GhostypeAppEnvironment {
             suggestionSettings.selectEngine(.appleIntelligence)
 
         case .llama(let filename):
+            let isSwitchingModel = runtimeModel.availableModels.contains(where: { $0.filename == filename })
+                && runtimeModel.selectedModelFilename != filename
+            // Selecting the engine loads the selected model, so the profile's has to be selected first.
+            if isSwitchingModel { runtimeModel.selectModelWithoutLoading(filename) }
             suggestionSettings.selectEngine(.llamaOpenSource)
-
-            guard !filename.isEmpty,
-                  runtimeModel.availableModels.contains(where: { $0.filename == filename }),
-                  runtimeModel.selectedModelFilename != filename else {
-                return
-            }
+            guard isSwitchingModel else { return }
 
             Task {
                 await runtimeModel.selectModel(filename)

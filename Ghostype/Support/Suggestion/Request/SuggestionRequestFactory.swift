@@ -172,7 +172,8 @@ enum SuggestionRequestFactory {
             learnedVocabulary: activeLearnedVocabulary,
             isMultiLineEnabled: settings.isMultiLineEnabled,
             requestID: RequestID.generate(),
-            wordRange: settings.effectiveWordRange
+            wordRange: settings.effectiveWordRange,
+            builtForEngine: settings.selectedEngine
         )
 
         return SuggestionRequestBuildResult(
