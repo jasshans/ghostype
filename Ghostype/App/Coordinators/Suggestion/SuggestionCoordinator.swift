@@ -124,7 +124,9 @@ final class SuggestionCoordinator: ObservableObject {
     struct ClipboardPrefaceMemo {
         let focusSequence: UInt64
         let changeCount: Int
-        let value: String?
+        /// The accepted clipboard in full; `value` holds only its relevant lines.
+        let raw: String?
+        var value: String?
     }
 
     var clipboardPrefaceMemo: ClipboardPrefaceMemo?
@@ -194,10 +196,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// Bounded string-only memory of recent suggestions for instant re-show on rollback and
     /// re-entry (see `SuggestionAnchorCache`). `ghostypeAnchorReuseDisabled` is the kill switch.
     var suggestionAnchorCache = SuggestionAnchorCache()
-    /// Burst-scoped freeze of the prompt preface head (history examples + learned vocabulary).
-    /// Keeps preface bytes stable across keystrokes so the llama KV prefix hint stays maximal
-    /// (see `PromptHeadBurstCache`). Reset alongside the anchor cache on navigation changes.
-    var promptHeadBurstCache = PromptHeadBurstCache()
+    /// The running continuation prefetch, kept so a request the user is waiting for can stop it.
+    var continuationPrefetchTask: Task<Void, Never>?
     static let anchorReuseDisabledDefaultsKey = "ghostypeAnchorReuseDisabled"
     static let speculativePrefetchDisabledDefaultsKey = "ghostypeSpeculativePrefetchDisabled"
     static let continuationPrefetchDisabledDefaultsKey = "ghostypeContinuationPrefetchDisabled"
@@ -206,8 +206,15 @@ final class SuggestionCoordinator: ObservableObject {
     /// only when both its writing session and exact text match. A matching draft in a different
     /// conversation must never receive this exemption. The host-publish poll shares that rule.
     var pendingSpeculativeContext: FocusedInputContext? {
-        didSet { heldSpeculativeResult = nil }
+        didSet {
+            heldSpeculativeResult = nil
+            isSpeculationPublished = false
+        }
     }
+
+    /// The host published the speculated text while its answer was still being generated. The publish
+    /// poll has ended by then, so nothing would deliver an answer held past this point.
+    var isSpeculationPublished = false
 
     /// The answer for `pendingSpeculativeContext` when it arrived before the host published the
     /// text it was built for. Shown once the publish poll confirms that text; it lives only as long
@@ -253,7 +260,6 @@ final class SuggestionCoordinator: ObservableObject {
         // here made every new field start twice (a cold answer, then a second cold rebuild).
         if visualContextJustAppeared {
             visualContextJustAppeared = false
-            promptHeadBurstCache.invalidate()
             if interactionState.activeSession == nil {
                 schedulePredictionForCurrentFocusIfPossible(matching: identity)
             }
@@ -263,7 +269,6 @@ final class SuggestionCoordinator: ObservableObject {
         // is then our next navigation signal. Retire visible tails as well as cached/async
         // work; keeping an old tail stable would let it outlive arbitrarily many refreshes.
         suggestionAnchorCache = SuggestionAnchorCache()
-        promptHeadBurstCache.invalidate()
         clipboardPrefaceMemo = nil
         cancelPredictionWork()
         clearSuggestion()
@@ -442,7 +447,6 @@ final class SuggestionCoordinator: ObservableObject {
             // cached completion, or late result. New requests can use the live draft immediately.
             if lostContext {
                 self.suggestionAnchorCache = SuggestionAnchorCache()
-                self.promptHeadBurstCache.invalidate()
                 self.cancelPredictionWork()
                 self.clearSuggestion()
                 self.hideOverlay(reason: "Overlay hidden because screen context was invalidated.")

@@ -17,6 +17,8 @@ struct EngineAndModelPaneView: View {
     @State var pendingDeletionModel: RuntimeModelOption?
     @State var endpointAPIKeyDraft = ""
     @State var endpointCredentialError: String?
+    /// The last Keychain read failed, so an empty draft does not mean that no key is stored.
+    @State var isStoredEndpointAPIKeyUnread = false
     /// The LM Studio models directory if it exists, probed once in `onAppear` so the filesystem
     /// `fileExists` check never runs on the SwiftUI render path. Nil disables the LM Studio toggle.
     @State var lmStudioModelsURL: URL?
@@ -85,15 +87,10 @@ struct EngineAndModelPaneView: View {
             }
 
             loadEndpointAPIKey()
-            if suggestionSettings.selectedEngine == .openAICompatible,
-               openAICompatibleConnectionModel.state == .idle {
-                refreshEndpointModels()
-            }
+            connectEndpointIfIdle(engine: suggestionSettings.selectedEngine)
         }
         .onChange(of: suggestionSettings.selectedEngine) { _, engine in
-            if engine == .openAICompatible, openAICompatibleConnectionModel.state == .idle {
-                refreshEndpointModels()
-            }
+            connectEndpointIfIdle(engine: engine)
         }
         .alert(
             "Delete Model?",

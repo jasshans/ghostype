@@ -70,18 +70,24 @@ extension SuggestionCoordinator {
     /// the text there now (see `GhostSpaceBoundary`), then its quotes curled when macOS smart quotes
     /// is on (see `SmartQuoteSubstitution`). Done before the session starts so the ghost, the
     /// typed-through match, and the inserted text are the same characters.
-    func liveCompletionText(_ completion: String, precedingText: String, requestPrecedingText: String?) -> String {
+    func liveCompletionText(_ completion: String, context: FocusedInputContext, requestPrecedingText: String?) -> String {
         let spaced = GhostSpaceBoundary.liveAdjusted(
-            completion, precedingText: precedingText, requestPrecedingText: requestPrecedingText
+            completion, precedingText: context.precedingText, requestPrecedingText: requestPrecedingText
         )
-        return smartQuoted(spaced, precedingText: precedingText)
+        return smartQuoted(spaced, context: context)
     }
 
     /// Reads the system preference per call: it is a cheap defaults lookup, and the user can flip it
-    /// in System Settings at any time without Ghostype being told.
-    func smartQuoted(_ text: String, precedingText: String) -> String {
-        guard userDefaults.bool(forKey: SmartQuoteSubstitution.defaultsKey) else { return text }
-        return SmartQuoteSubstitution.apply(text, precedingText: precedingText)
+    /// in System Settings at any time without Ghostype being told. Code editors and terminals keep
+    /// typed quotes straight whatever that preference says, and a curly quote breaks the code.
+    func smartQuoted(_ text: String, context: FocusedInputContext) -> String {
+        guard userDefaults.bool(forKey: SmartQuoteSubstitution.defaultsKey), !context.isCodeEditorSurface else { return text }
+        switch AppSurfaceClassifier.classify(
+            bundleIdentifier: context.bundleIdentifier, isIntegratedTerminal: context.isIntegratedTerminal
+        ) {
+        case .codeEditor, .terminal: return text
+        default: return SmartQuoteSubstitution.apply(text, precedingText: context.precedingText)
+        }
     }
 
     /// Refreshes focus after debounce, materializes a stable context, and starts generation.
@@ -155,18 +161,14 @@ extension SuggestionCoordinator {
             return
         }
         let clipboardContext = pinnedClipboardContext(rawContext: rawContext)
-        // Burst-frozen prompt head: history examples + vocabulary stay byte-stable across
-        // keystrokes so the llama KV prefix hint survives (see PromptHeadBurstCache).
-        // Only the caret prefix changes per keystroke — exactly what append-only reuse needs.
-        let promptHead = burstPromptHead(for: context)
         let requestBuildResult = SuggestionRequestFactory.buildRequest(
             context: context,
             settings: settingsSnapshot,
             configuration: configuration,
             clipboardContext: clipboardContext,
             visualContextSummary: visualContextSummary,
-            historyExamples: promptHead.examples,
-            learnedVocabulary: promptHead.vocabulary
+            historyExamples: historyExamples(for: context),
+            learnedVocabulary: learnedVocabulary(for: context)
         )
         latestGenerationNumber = context.generation
         let request = requestBuildResult.request
@@ -225,22 +227,6 @@ extension SuggestionCoordinator {
     /// same display guards a fresh generation passes. Returns true when a suggestion was restored
     /// (the caller skips generation entirely). The win is exactly the common editing moments:
     /// deleting a typo, retyping suggested words after an invalidation, returning to a field.
-    /// Returns the prompt preface head for this request: the burst-cached head when the
-    /// user is mid-burst in the same field, otherwise freshly retrieved (and cached).
-    /// Extracted so `generateFromCurrentFocus` stays within the complexity budget.
-    private func burstPromptHead(for context: FocusedInputContext) -> PromptHeadBurstCache.Head {
-        let identityKey = context.suggestionSessionIdentityKey
-        if let cached = promptHeadBurstCache.head(for: identityKey) {
-            return cached
-        }
-        let head = PromptHeadBurstCache.Head(
-            examples: historyExamples(for: context),
-            vocabulary: learnedVocabulary(for: context)
-        )
-        promptHeadBurstCache.store(head, identityKey: identityKey)
-        return head
-    }
-
     private func restoreSuggestionFromAnchorCache(context: FocusedInputContext, workID: UInt64) -> Bool {
         guard !userDefaults.bool(forKey: Self.anchorReuseDisabledDefaultsKey) else { return false }
         guard context.selection.length == 0, !context.isSecure else { return false }
@@ -301,14 +287,14 @@ extension SuggestionCoordinator {
     /// (`pendingSpeculativeContext` in `apply`), a mismatch schedules a normal regeneration
     /// whose newer work id retires this one automatically.
     func dispatchSpeculativePostAcceptanceGeneration(
-        rawContext: FocusedInputSnapshot,
+        expected: FocusedInputSnapshot,
         insertionChunk: String
     ) {
         guard !userDefaults.bool(forKey: Self.speculativePrefetchDisabledDefaultsKey) else { return }
         guard !insertionChunk.isEmpty else { return }
 
         dispatchSpeculativeGeneration(
-            optimistic: SpeculativeAcceptanceContext.optimisticSnapshot(after: rawContext, inserting: insertionChunk),
+            optimistic: expected,
             message: "Started the post-acceptance generation against the expected post-insert text."
         )
     }
@@ -336,8 +322,10 @@ extension SuggestionCoordinator {
               !userDefaults.bool(forKey: Self.speculativePrefetchDisabledDefaultsKey),
               characters.count == 1, let typed = characters.first, !typed.isNewline,
               rawContext.selection.length == 0, !rawContext.isSecure else { return }
-        let base = knownPrecedingText.flatMap { $0.hasPrefix(rawContext.precedingText) ? $0 : nil }
+        var base = knownPrecedingText.flatMap { $0.hasPrefix(rawContext.precedingText) ? $0 : nil }
             ?? rawContext.precedingText
+        // Chromium turns a trailing non-breaking space into a plain one when the next character arrives.
+        if base.hasSuffix("\u{00A0}") { base = base.dropLast() + " " }
         dispatchSpeculativeGeneration(
             optimistic: SpeculativeAcceptanceContext.optimisticSnapshot(after: rawContext, precedingText: base + characters),
             message: "Started generating against the typed character before the host published it."
@@ -422,8 +410,8 @@ extension SuggestionCoordinator {
     ///
     /// Deliberately outside `workController`: this generation must not become "the current work",
     /// or it would retire the in-flight cycle and its own result would be judged as the visible
-    /// suggestion. It is fire-and-forget, and a stale answer is simply a cache entry the live text
-    /// never matches.
+    /// suggestion. A stale answer is simply a cache entry the live text never matches, but the engine
+    /// runs one request at a time, so `dispatchGeneration` stops a prefetch still in its way.
     func prefetchContinuation(after session: ActiveSuggestionSession, rawContext: FocusedInputSnapshot) {
         guard !userDefaults.bool(forKey: Self.continuationPrefetchDisabledDefaultsKey),
               settingsSnapshot.selectedEngine != .openAICompatible else { return }
@@ -445,7 +433,6 @@ extension SuggestionCoordinator {
 
         let context = interactionState.materializeContext(from: optimistic)
         let identityKey = context.suggestionSessionIdentityKey
-        let precedingText = context.precedingText
         let requestBuildResult = SuggestionRequestFactory.buildRequest(
             context: context,
             settings: settingsSnapshot,
@@ -459,17 +446,19 @@ extension SuggestionCoordinator {
         )
         let request = requestBuildResult.request
         let suggestionEngine = suggestionEngine
-        Task { @MainActor [weak self] in
+        continuationPrefetchTask?.cancel()
+        continuationPrefetchTask = Task { @MainActor [weak self] in
             let result = try? await suggestionEngine.generateSuggestion(for: request)
-            guard let self, let result, !result.text.isEmpty else { return }
+            // A cancelled run can still return the words it had, cut off anywhere.
+            guard let self, !Task.isCancelled, let result, !result.text.isEmpty else { return }
             // Space-corrected against the text this continuation will follow, so the cached entry
             // is already right when it is restored (see `GhostSpaceBoundary`).
             let text = liveCompletionText(
                 result.text,
-                precedingText: precedingText,
+                context: context,
                 requestPrecedingText: result.spacingIsExact ? request.context.precedingText : nil
             )
-            self.suggestionAnchorCache.record(identityKey: identityKey, precedingText: precedingText, fullText: text)
+            self.suggestionAnchorCache.record(identityKey: identityKey, precedingText: context.precedingText, fullText: text)
             GhostypeLogger.suggestion.debug(
                 "Prefetched the continuation of the visible suggestion",
                 metadata: [
@@ -489,11 +478,12 @@ extension SuggestionCoordinator {
         // A new generation starts a new stream. The state value deliberately preserves an already
         // scheduled drain callback while dropping the old request's partial and rendered text.
         suggestionStreamingState.beginGeneration()
+        continuationPrefetchTask?.cancel()
         beginTypingPrediction(for: request)
         // Presentation remains opt-in, but on-device lookahead needs partials internally to know
         // whether a newly typed character still agrees with the request already being decoded.
         let shouldStreamPartials = settingsSnapshot.streamSuggestionsWhileGenerating
-        let shouldCollectPartials = shouldStreamPartials || typingPrediction != nil
+        let shouldCollectPartials = shouldStreamPartials || typingPrediction != nil || pendingSpeculativeContext != nil
         workController.replaceGenerationWork(for: workID) { [weak self] in
             guard let self else {
                 return
@@ -533,7 +523,8 @@ extension SuggestionCoordinator {
 
     /// Resolves the clipboard prompt section under the pinning policy documented on
     /// `clipboardPrefaceMemo`: an accepted (non-nil) verdict is reused for the rest of the field
-    /// session so the prompt head stays stable and the engine's KV common prefix survives; a nil
+    /// session, and only gains the lines of a long clipboard that become relevant as the user types,
+    /// so the prompt head stays stable and the engine's KV common prefix survives; a nil
     /// verdict re-evaluates per request because it adds nothing to the prompt and the clipboard
     /// may only become relevant once more text is typed. A new copy or a field switch always
     /// re-evaluates.
@@ -543,28 +534,32 @@ extension SuggestionCoordinator {
         }
 
         let changeCount = clipboardContextProvider.currentChangeCount
-        if let memo = clipboardPrefaceMemo,
-           memo.focusSequence == rawContext.focusChangeSequence,
-           memo.changeCount == changeCount,
-           memo.value != nil {
-            return memo.value
-        }
-
-        // Same bounded window the downstream distiller sees, so the relevance gate and the
-        // per-line filter can't disagree about what "shares tokens with the prefix" means.
+        // Same bounded window for both, so the relevance gate and the per-line filter can't disagree
+        // about what "shares tokens with the prefix" means.
         let truncatedPrefix = SuggestionRequestFactory.truncatedPromptPrefix(
             from: rawContext.precedingText,
             configuration: configuration,
             engine: settingsSnapshot.selectedEngine
         )
-        let value = clipboardRelevanceFilter.filter(
+        if let memo = clipboardPrefaceMemo,
+           memo.focusSequence == rawContext.focusChangeSequence,
+           memo.changeCount == changeCount,
+           let raw = memo.raw, let pinned = memo.value {
+            let value = ClipboardContentDistiller.addingRelevantLines(of: raw, to: pinned, prefixText: truncatedPrefix)
+            clipboardPrefaceMemo?.value = value
+            return value
+        }
+
+        let raw = clipboardRelevanceFilter.filter(
             clipboard: clipboardContextProvider.currentContext(),
             pasteboardChangeCount: changeCount,
             precedingText: truncatedPrefix
         )
+        let value = raw.map { ClipboardContentDistiller.distill(clipboard: $0, prefixText: truncatedPrefix) }
         clipboardPrefaceMemo = ClipboardPrefaceMemo(
             focusSequence: rawContext.focusChangeSequence,
             changeCount: changeCount,
+            raw: raw,
             value: value
         )
         return value
@@ -620,7 +615,7 @@ extension SuggestionCoordinator {
         guard !GhostSpaceBoundary.isStaleAfterTypedSpace(presentedPartial.text, precedingText: liveContext.precedingText) else { return }
         let spacedText = liveCompletionText(
             presentedPartial.text,
-            precedingText: liveContext.precedingText,
+            context: liveContext,
             requestPrecedingText: presentedPartial.spacingIsExact ? latestRequestPrecedingText : nil
         )
         guard case let .show(text, wordOnly) = completionPresentation(text: spacedText, context: liveContext, isFinal: false),
@@ -669,7 +664,15 @@ extension SuggestionCoordinator {
             }
             return rebased
         }
-        return liveContext.generation == partial.generation ? partial : nil
+        let isPublishedSpeculation = pendingSpeculativeContext?.generation == partial.generation
+            && matchesPendingSpeculation(liveContext)
+        return isPublishedSpeculation || liveContext.generation == partial.generation ? partial : nil
+    }
+
+    /// True when the field now holds exactly the text the outstanding speculative request was built for.
+    private func matchesPendingSpeculation(_ liveContext: FocusedInputContext) -> Bool {
+        pendingSpeculativeContext?.sessionIdentity == liveContext.sessionIdentity
+            && pendingSpeculativeContext?.contentSignature == liveContext.contentSignature
     }
 
     /// Runs the typo gate for the current word. Returns `true` when it offered a correction;
@@ -889,9 +892,7 @@ extension SuggestionCoordinator {
         // not published yet, so its generation predates the live one by construction. When the
         // live content now matches the signature the speculation was built against, the bet paid
         // off and the result is exactly current.
-        let isPaidOffSpeculation = pendingSpeculativeContext != nil
-            && pendingSpeculativeContext?.sessionIdentity == liveContext.sessionIdentity
-            && pendingSpeculativeContext?.contentSignature == liveContext.contentSignature
+        let isPaidOffSpeculation = matchesPendingSpeculation(liveContext)
         if isPaidOffSpeculation {
             pendingSpeculativeContext = nil
         }
@@ -976,7 +977,7 @@ extension SuggestionCoordinator {
         // insert two), and a completion the model returned without one would glue to the last word.
         let spacedText = liveCompletionText(
             result.text,
-            precedingText: liveContext.precedingText,
+            context: liveContext,
             requestPrecedingText: result.spacingIsExact ? latestRequestPrecedingText : nil
         )
         let decision = completionPresentation(text: spacedText, context: liveContext, isFinal: true)
@@ -1294,8 +1295,10 @@ extension SuggestionCoordinator {
         // A fast answer (typing history, a warm model) can beat the host's publish. Dropping it
         // left the field blank until the next key, because the publish poll then stands down
         // for a request that is no longer running. Keep it for the poll to deliver.
-        if let expected = pendingSpeculativeContext, expected.generation == result.generation,
-           expected.sessionIdentity == liveContext.sessionIdentity {
+        let expected = pendingSpeculativeContext
+        let answersSpeculation = expected?.generation == result.generation
+            && expected?.sessionIdentity == liveContext.sessionIdentity
+        if answersSpeculation, !isSpeculationPublished {
             heldSpeculativeResult = (result, workID)
             lastAcceptedTail = acceptedTail
             logStage(
@@ -1320,6 +1323,9 @@ extension SuggestionCoordinator {
             normalizedOutput: result.text
         )
         hideOverlay(reason: "Overlay hidden because a stale result was dropped.")
+        // The host rewrote the text (autocorrect, smart quotes) after publishing it as typed. No key
+        // follows that would ask again.
+        if answersSpeculation { schedulePrediction() }
     }
 
     /// Keeps a native correction offer on screen only while the field is unchanged. A correction is
@@ -1447,14 +1453,13 @@ extension SuggestionCoordinator {
 
         GhostypeLogger.suggestion.debug("Predictions disabled: \(reason)")
         cancelPredictionWork()
-        resetCachedGenerationContext()
+        resetWritingContextUnlessSelecting(reason: reason, field: focusModel.snapshot.context)
         // Key, scheduling, and reconcile paths reach here for the same transient field states the
         // focus-change path handles with `disablePredictionsPreservingVisualContext`; decide by the
         // current snapshot so both paths agree on when the field's screen context survives.
         if !shouldKeepVisualContextWhileDisabled(reason: reason, focusSnapshot: focusModel.snapshot) {
             visualContextCoordinator.cancel(resetState: true)
         }
-        interactionState.resetAll()
         clearSuggestion(clearDiagnostics: true)
         hideOverlay(reason: reason)
         state = .disabled(reason)
@@ -1466,18 +1471,30 @@ extension SuggestionCoordinator {
     /// between field switches — should not cancel an in-progress OCR pipeline. The visual context
     /// session is field-scoped and outlives individual prediction cycles; destroying it here would
     /// force a redundant re-capture when the user starts typing again.
-    func disablePredictionsPreservingVisualContext(reason: String) {
+    /// `field` is the focused field when `focusModel` does not hold it yet: its publisher emits before
+    /// the snapshot is stored.
+    func disablePredictionsPreservingVisualContext(reason: String, field: FocusedInputSnapshot? = nil) {
         suggestionPresentationTiming.clear()
         if isAlreadyDisabled(for: reason) {
             return
         }
 
         cancelPredictionWork()
-        resetCachedGenerationContext()
-        interactionState.resetAll()
+        resetWritingContextUnlessSelecting(reason: reason, field: field ?? focusModel.snapshot.context)
         clearSuggestion(clearDiagnostics: true)
         hideOverlay(reason: reason)
         state = .disabled(reason)
+    }
+
+    /// Selecting text pauses suggestions in the same writing session. The engine's cached prompt is
+    /// still right there, and dropping it made the next suggestion read the whole prompt again.
+    private func resetWritingContextUnlessSelecting(reason: String, field: FocusedInputSnapshot?) {
+        if reason == FocusCapability.textSelectedReason, let field,
+           !interactionState.hasFocusedElementChanged(comparedTo: field) {
+            return
+        }
+        resetCachedGenerationContext()
+        interactionState.resetAll()
     }
 
     /// True when a previous teardown already disabled the pipeline for this exact reason and
@@ -1545,6 +1562,7 @@ extension SuggestionCoordinator {
     /// async. `generateFromCurrentFocus` awaits this barrier before it builds the next request, so a
     /// reset caused by focus/settings changes cannot race with the following generation.
     func resetCachedGenerationContext() {
+        continuationPrefetchTask?.cancel()
         pendingCacheReset?.task.cancel()
         cacheResetSequence &+= 1
         let sequence = cacheResetSequence

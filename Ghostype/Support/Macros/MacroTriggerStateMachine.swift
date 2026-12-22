@@ -18,8 +18,8 @@ nonisolated struct MacroTriggerStateMachine {
         return false
     }
 
-    mutating func reset() {
-        state = .idle(previousCharacter: nil)
+    mutating func reset(previousCharacter: Character? = nil) {
+        state = .idle(previousCharacter: previousCharacter)
     }
 
     struct Output: Equatable {
@@ -156,7 +156,7 @@ nonisolated enum MacroQueryGrammar {
     /// current text is a plausible numeric/currency conversion or a weekday prefix.
     static func extends(_ character: Character, after query: String) -> Bool {
         guard character.isWhitespace else { return extends(character) }
-        return canContinueSpacedMacro(query)
+        return !character.isNewline && canContinueSpacedMacro(query)
     }
 
     private static func canContinueSpacedMacro(_ query: String) -> Bool {

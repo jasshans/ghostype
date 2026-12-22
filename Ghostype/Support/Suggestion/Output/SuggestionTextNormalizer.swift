@@ -238,6 +238,8 @@ enum SuggestionTextNormalizer {
     private static func needsSeparatorForRemovedNewline(_ text: String, precedingText: String) -> Bool {
         guard let first = text.first, let last = precedingText.last,
               first.isLetter || first.isNumber,
+              // The model wrote no space here, so "state-of-the-" and "docs/" stay joined.
+              last != "-", last != "/",
               !first.unicodeScalars.contains(where: CaretWordContext.isUnspacedScript),
               !last.unicodeScalars.contains(where: CaretWordContext.isUnspacedScript) else { return false }
         return GhostSpaceBoundary.needsLeadingSpace(text, precedingText: precedingText, boundary: .newWord)

@@ -79,6 +79,32 @@ final class FocusPollBackoffTests: XCTestCase {
         XCTAssertEqual(backoff.captureStride, 1)
     }
 
+    @MainActor private static var retainedTrackers: [FocusTracker] = []
+
+    /// A click or an app switch may put the caret in a field the idle-slowed poll (up to 1.5 s) has
+    /// not seen, and keys typed before the next read are dropped.
+    @MainActor
+    func test_aClickReturnsAnIdleTrackerToFullCadence() async throws {
+        let suiteName = "FocusPollBackoffTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(false, forKey: SpeedSettings.lightFocusChecksKey)
+        let tracker = FocusTracker(
+            pollInterval: 0.001, permissionProvider: { false }, ignoredBundleIdentifier: nil, userDefaults: defaults
+        )
+        Self.retainedTrackers.append(tracker)
+        tracker.start()
+        defer { tracker.stop() }
+        for _ in 0..<400 where (tracker.scheduledInterval ?? 0) < 0.009 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(try XCTUnwrap(tracker.scheduledInterval), 0.01, accuracy: 0.0001)
+
+        tracker.forgetUnsupportedFocus()
+
+        XCTAssertEqual(try XCTUnwrap(tracker.scheduledInterval), 0.001, accuracy: 0.0001)
+    }
+
     func test_resetReturnsToFullCadence() {
         var backoff = idledBackoff(captures: 400)
         backoff.reset()

@@ -28,6 +28,15 @@ final class LlamaRuntimeManager: ObservableObject {
     /// `selectModel`. Caching it keeps a main-actor filesystem walk off the per-keystroke path;
     /// failures are never cached, so a failed resolve still retries the walk next time.
     private var resolvedRuntimeCache: (filename: String?, resolved: ResolvedLlamaRuntime)?
+    /// The model whose load last failed. Its error is rethrown instead of loading the same file again
+    /// on every prediction. A new model list or selection, an explicit `prepare`, or a minute (the
+    /// cause can be passing, such as low memory) allows another try.
+    private var failedLoad: FailedLoad?
+    private struct FailedLoad {
+        let modelFileURL: URL
+        let error: LlamaRuntimeError
+        let date = Date()
+    }
     /// The most recent generate/prefill and its prompt, until it returns; see `beginOperation`.
     private var runningOperation: (id: UUID, prompt: String)?
 
@@ -65,6 +74,7 @@ final class LlamaRuntimeManager: ObservableObject {
         availableModels = runtimeLocator.availableModels(configuration: configuration)
         selectedModelFilename = normalizedModelFilename(selectedModelFilename)
         resolvedRuntimeCache = nil
+        failedLoad = nil
         GhostypeLogger.runtime.info("Discovered \(self.availableModels.count) model(s)")
     }
 
@@ -73,11 +83,13 @@ final class LlamaRuntimeManager: ObservableObject {
     func configureSelectedModel(filename: String?) {
         selectedModelFilename = normalizedModelFilename(filename)
         resolvedRuntimeCache = nil
+        failedLoad = nil
         GhostypeLogger.runtime.info("Configured selected model: \(self.selectedModelFilename ?? "none")")
     }
 
     /// Ensures the selected local model is resolved and prepared before any generation requests run.
     func prepare() async throws {
+        failedLoad = nil
         _ = try await preparedRuntime()
     }
 
@@ -94,6 +106,7 @@ final class LlamaRuntimeManager: ObservableObject {
 
         selectedModelFilename = normalizedFilename
         resolvedRuntimeCache = nil
+        failedLoad = nil
 
         if cachedRuntime?.resolvedRuntime.modelFileURL.lastPathComponent == normalizedFilename {
             return
@@ -274,6 +287,7 @@ final class LlamaRuntimeManager: ObservableObject {
         startupTask = nil
         startupModelFilename = nil
         cachedRuntime = nil
+        failedLoad = nil
 
         diagnostics.lastLoadStatus = "Stopped"
         state = .idle
@@ -289,13 +303,17 @@ final class LlamaRuntimeManager: ObservableObject {
             GhostypeLogger.runtime.trace("Using cached runtime for \(requestedModelFilename)")
             return cachedRuntime
         }
+        if let failedLoad, failedLoad.modelFileURL == resolvedRuntime.modelFileURL,
+           Date().timeIntervalSince(failedLoad.date) < 60 {
+            throw failedLoad.error
+        }
 
         // Deduplicate concurrent prepare calls for the same selected model, but cancel and
         // replace the task if the requested model changed while startup was already in flight.
         if let startupTask {
             if startupModelFilename == requestedModelFilename {
                 GhostypeLogger.runtime.debug("Reusing in-flight startup for \(requestedModelFilename)")
-                return try await awaitPreparedRuntime(startupTask)
+                return try await awaitPreparedRuntime(startupTask, modelFileURL: resolvedRuntime.modelFileURL)
             }
 
             GhostypeLogger.runtime.info("Model changed to \(requestedModelFilename), cancelling previous startup")
@@ -321,7 +339,7 @@ final class LlamaRuntimeManager: ObservableObject {
         GhostypeLogger.runtime.info("Loading \(resolvedRuntime.modelDisplayName) into memory")
         state = .loading("Loading \(resolvedRuntime.modelDisplayName) into memory.")
 
-        return try await awaitPreparedRuntime(startupTask)
+        return try await awaitPreparedRuntime(startupTask, modelFileURL: resolvedRuntime.modelFileURL)
     }
 
     /// Resolves either the explicitly selected model or the default preferred model order.
@@ -370,7 +388,8 @@ final class LlamaRuntimeManager: ObservableObject {
 
     /// Awaits the prepared runtime task and applies the published diagnostics on success.
     private func awaitPreparedRuntime(
-        _ startupTask: Task<PreparedLlamaRuntime, Error>
+        _ startupTask: Task<PreparedLlamaRuntime, Error>,
+        modelFileURL: URL
     ) async throws -> PreparedLlamaRuntime {
         let outcome = await startupTask.result
         // A stop or a newer startup replaced this one while the (uncancellable, synchronous) load
@@ -401,6 +420,7 @@ final class LlamaRuntimeManager: ObservableObject {
         } catch let error as LlamaRuntimeError {
             self.startupTask = nil
             startupModelFilename = nil
+            failedLoad = FailedLoad(modelFileURL: modelFileURL, error: error)
             diagnostics.lastError = error.localizedDescription
             diagnostics.lastLoadStatus = "Failed"
             state = .failed(error.localizedDescription)
@@ -409,6 +429,7 @@ final class LlamaRuntimeManager: ObservableObject {
             self.startupTask = nil
             startupModelFilename = nil
             let runtimeError = LlamaRuntimeError.unavailable(error.localizedDescription)
+            failedLoad = FailedLoad(modelFileURL: modelFileURL, error: runtimeError)
             diagnostics.lastError = runtimeError.localizedDescription
             diagnostics.lastLoadStatus = "Failed"
             state = .failed(runtimeError.localizedDescription)

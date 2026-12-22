@@ -49,6 +49,8 @@ final class EmojiPickerController {
     private var matches: [EmojiMatch] = []
     private var selectedIndex = 0
     private var captureFocusSequence: UInt64?
+    /// The field the idle machine's previous character belongs to (see `resyncIdleBoundary`).
+    private var boundaryFocusSequence: UInt64?
     private var lastCaretRect: CGRect?
     private var pendingDecision: PendingDecision?
     private var longPauseTask: Task<Void, Never>?
@@ -132,6 +134,7 @@ final class EmojiPickerController {
             return false
         }
 
+        resyncIdleBoundary()
         let wasCapturing = machine.isCapturing
         let output = machine.reduce(triggerInput(for: event), selectableMatchCount: matches.count)
         applyActions(output.actions)
@@ -144,6 +147,20 @@ final class EmojiPickerController {
         let involved = wasCapturing || machine.isCapturing
         pendingDecision = involved ? PendingDecision(keyCode: event.keyCode, consume: output.consumesKey) : nil
         return involved
+    }
+
+    /// Keys alone cannot tell what precedes the caret after a click into another field, an accepted
+    /// suggestion, or a deletion. Then the field's own text decides, so `note` followed by `:` stays
+    /// text. Best effort: the snapshot can lag, and an empty or unreadable field still opens.
+    private func resyncIdleBoundary() {
+        guard !machine.isCapturing, let context = focusModel.snapshot.context,
+              context.focusChangeSequence != boundaryFocusSequence || machine.state == .idle(previousCharacter: nil),
+              // Obsidian joins its paragraphs without a break: the letter can belong to the line above.
+              context.bundleIdentifier != "md.obsidian"
+        else { return }
+        boundaryFocusSequence = context.focusChangeSequence
+        let last = context.precedingText.last
+        machine.reset(previousCharacter: last.flatMap { $0.isLetter || $0.isNumber ? $0 : nil })
     }
 
     /// Per-key consume decision for the active tap. Returns the decision computed by the matching
@@ -176,8 +193,10 @@ final class EmojiPickerController {
         switch event.keyCode {
         case 53:
             return .escape
-        case 36, 76:                      // Return, Keypad Enter: dismiss and pass through, never commit
-            return .dismissExternally
+        // Return, Keypad Enter: dismiss and pass through, never commit. As a line break, so a `:` right
+        // after it opens even while the snapshot still shows the previous line.
+        case 36, 76:
+            return .character("\n")
         // The picker is now a horizontal ribbon, so Left/Right drive the selection alongside Up/Down.
         // `.up` means "previous" and `.down` means "next" in the 1-D match list (the names predate the
         // ribbon). With no matches the state machine lets these pass through, so the caret still moves.
@@ -316,7 +335,8 @@ final class EmojiPickerController {
 
     private func teardownCapture() {
         let wasCapturing = machine.isCapturing
-        machine.reset()
+        // A machine that closed itself keeps the terminating character as the next boundary.
+        if wasCapturing { machine.reset() }
         matches = []
         selectedIndex = 0
         currentQuery = ""
@@ -342,7 +362,7 @@ final class EmojiPickerController {
         let base = query.isEmpty
             ? matcher.recents(usage: usage)
             : matcher.matches(for: query, usage: usage)
-        matches = EmojiVariantResolver.resolve(base, preferences: emojiPreferences())
+        matches = resolveVariants(base, query: query)
         selectedIndex = 0
     }
 
@@ -356,16 +376,26 @@ final class EmojiPickerController {
         )
     }
 
-    private func bestMatchForClosingColon(query: String) -> EmojiMatch? {
+    /// A query that names a gender (`woman_shrugging`) overrides the configured one.
+    private func resolveVariants(_ matches: [EmojiMatch], query: String) -> [EmojiMatch] {
+        var preferences = emojiPreferences()
         let lowercased = query.lowercased()
-        let results = EmojiVariantResolver.resolve(
-            matcher.matches(for: query, usage: emojiUsage()),
-            preferences: emojiPreferences()
-        )
-        if let exact = results.first(where: { $0.entry.aliases.contains(lowercased) }) {
-            return exact
+        if lowercased.hasPrefix("man_") {
+            preferences = EmojiVariantPreferences(skinTone: preferences.skinTone, gender: .male)
+        } else if lowercased.hasPrefix("woman_") {
+            preferences = EmojiVariantPreferences(skinTone: preferences.skinTone, gender: .female)
         }
-        return results.first
+        return EmojiVariantResolver.resolve(matches, preferences: preferences)
+    }
+
+    /// Only an exact alias or a listed synonym: no key confirmed this commit, so a looser match would
+    /// replace ordinary text such as `:todo:`.
+    private func bestMatchForClosingColon(query: String) -> EmojiMatch? {
+        let results = matcher.matches(for: query, usage: emojiUsage())
+        let names = EmojiSynonymCatalog.boostedAliases(for: query).exact.union([query.lowercased()])
+        guard let named = results.first(where: { !names.isDisjoint(with: $0.entry.aliases) }) else { return nil }
+        // The named match leads, so its concept resolves first, in the variant the user prefers.
+        return resolveVariants([named] + results, query: query).first
     }
 
     /// Posts the delete+glyph replace on the next runloop tick. Both commit modes defer through here
@@ -374,6 +404,8 @@ final class EmojiPickerController {
     /// source of the flaky "panel vanished but no emoji landed" Enter/Tab commits; deferring also
     /// lets the field settle before we measure the run to delete.
     private func scheduleReplaceEmojiQuery(with glyph: String, typed: String, focusSequence: UInt64?) {
+        // A second emoji may follow the glyph directly, before the field stops showing the query.
+        machine.reset(previousCharacter: " ")
         DispatchQueue.main.async { [weak self] in
             self?.replaceEmojiQuery(with: glyph, typed: typed, focusSequence: focusSequence)
         }

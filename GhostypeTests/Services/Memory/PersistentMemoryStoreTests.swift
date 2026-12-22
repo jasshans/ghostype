@@ -233,6 +233,16 @@ final class PersistentMemoryStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempFile.path))
     }
 
+    /// The Context pane promises that text typed into its live preview is not saved.
+    func test_recorder_skipsGhostypesOwnLivePreview() throws {
+        let recorder = makeRecorder()
+        let own = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        recorder.recordAccepted("private preview text", bundleIdentifier: own, isSecure: false)
+        recorder.recordRejected("private preview text", bundleIdentifier: own, isSecure: false)
+        recorder.flush()
+        XCTAssertEqual(store.counts().events, 0)
+    }
+
     func test_recorder_dropsEmptyText() {
         let recorder = makeRecorder()
         recorder.recordAccepted("   ", bundleIdentifier: "com.apple.mail", isSecure: false)

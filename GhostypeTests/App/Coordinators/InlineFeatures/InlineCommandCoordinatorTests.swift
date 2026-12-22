@@ -94,7 +94,7 @@ final class InlineCommandCoordinatorTests: XCTestCase {
 
         init() {
             // Locals first: `self` cannot be read until every stored property is initialized.
-            let focus = InlineFeatureFocusStub(precedingText: ":smile")
+            let focus = InlineFeatureFocusStub()
             let monitor = InlineFeatureInputMonitorStub()
             let inserter = InlineFeatureRecordingInserter()
             self.focus = focus

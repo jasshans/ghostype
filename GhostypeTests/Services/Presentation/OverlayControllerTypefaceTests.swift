@@ -74,6 +74,25 @@ final class OverlayControllerTypefaceTests: XCTestCase {
         XCTAssertEqual(standIn.font.pointSize, 15.45, accuracy: 0.01, "a stand-in three percent off the ladder keeps its sample's size")
     }
 
+    /// Gemini names Google Sans, which this Mac lacks: the stand-in is chosen at the host's own size
+    /// and must still take the user's Ghost Text Size. The resolver's own font already did.
+    func testAReplacementFaceTakesTheUsersSizeMultiplierOnce() {
+        let resolved = GhostFontResolver.resolve(GhostFontResolver.Input(
+            style: ResolvedFieldStyle(fontName: "NoSuchFace-Regular", fontPointSize: 15, colorHex: nil),
+            hostMetrics: nil, caretBoxHeight: 18, renderer: .webEngine, sizeMultiplier: 0.8
+        ))
+        XCTAssertEqual(resolved.font.pointSize, 12, accuracy: 0.01)
+
+        let standIn = OverlayController.scaledSystemFace(size: 15, evidence: TypefaceEvidence())
+        let scaled = OverlayController.applyingSizeMultiplier(0.8, to: standIn, replacing: resolved)
+        XCTAssertEqual(scaled.font.pointSize, 12, accuracy: 0.01)
+        XCTAssertEqual(scaled.provenance, standIn.provenance)
+
+        let kept = OverlayController.applyingSizeMultiplier(0.8, to: resolved, replacing: resolved)
+        XCTAssertEqual(kept.font.pointSize, 12, accuracy: 0.01, "the resolver's own font is not scaled twice")
+        XCTAssertEqual(OverlayController.applyingSizeMultiplier(1, to: standIn, replacing: resolved).font.pointSize, 15, accuracy: 0.01)
+    }
+
     func testAMatchWhoseAdvanceDisagreesWithTheHostsSampleIsRefused() {
         // Claude's composer: the caret travelled the width of Georgia 15.4 over this text; the
         // system face at 16.15 scored well on the shapes but is five percent wider than that.

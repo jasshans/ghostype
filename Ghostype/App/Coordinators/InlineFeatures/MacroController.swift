@@ -32,6 +32,8 @@ final class MacroController {
     private var currentQuery = ""
     private var currentResult: MacroResult?
     private var captureFocusSequence: UInt64?
+    /// The field the idle machine's previous character belongs to (see `resyncIdleBoundary`).
+    private var boundaryFocusSequence: UInt64?
     private var lastCaretRect: CGRect?
     private var pendingDecision: PendingDecision?
     private var longPauseTask: Task<Void, Never>?
@@ -88,6 +90,7 @@ final class MacroController {
             return false
         }
 
+        resyncIdleBoundary()
         let wasCapturing = machine.isCapturing
         let output = machine.reduce(triggerInput(for: event), hasInsertableResult: currentResult != nil)
         applyActions(output.actions)
@@ -95,6 +98,20 @@ final class MacroController {
         let involved = wasCapturing || machine.isCapturing
         pendingDecision = involved ? PendingDecision(keyCode: event.keyCode, consume: output.consumesKey) : nil
         return involved
+    }
+
+    /// Keys alone cannot tell what precedes the caret after a click into another field, an accepted
+    /// suggestion, or a deletion. Then the field's own text decides, so `note` followed by `/` stays
+    /// text. Best effort: the snapshot can lag, and an empty or unreadable field still opens.
+    private func resyncIdleBoundary() {
+        guard !machine.isCapturing, let context = focusModel.snapshot.context,
+              context.focusChangeSequence != boundaryFocusSequence || machine.state == .idle(previousCharacter: nil),
+              // Obsidian joins its paragraphs without a break: the letter can belong to the line above.
+              context.bundleIdentifier != "md.obsidian"
+        else { return }
+        boundaryFocusSequence = context.focusChangeSequence
+        let last = context.precedingText.last
+        machine.reset(previousCharacter: last.flatMap { $0.isLetter || $0.isNumber ? $0 : nil })
     }
 
     func decideCaptureKey(_ keyEvent: InputMonitorKeyEvent) -> InputMonitorAcceptTapDecision {
@@ -121,8 +138,10 @@ final class MacroController {
         switch event.keyCode {
         case 53:
             return .escape
-        case 36, 76:                       // Return, Keypad Enter: dismiss and pass through
-            return .dismissExternally
+        // Return, Keypad Enter: dismiss and pass through. As a line break, so a `/` right after it
+        // opens even while the snapshot still shows the previous line.
+        case 36, 76:
+            return .character("\n")
         case 123, 124, 125, 126:           // Arrows: caret moved, end capture
             return .navigate
         case 117:                          // Forward delete
@@ -230,7 +249,8 @@ final class MacroController {
 
     private func teardownCapture() {
         let wasActive = machine.isCapturing
-        machine.reset()
+        // A machine that closed itself keeps the terminating character as the next boundary.
+        if wasActive { machine.reset() }
         currentQuery = ""
         currentResult = nil
         captureFocusSequence = nil

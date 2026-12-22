@@ -32,7 +32,7 @@ nonisolated struct TypingPredictionCandidate {
               SuggestionContinuationPlan.sameFocusedField(snapshot, context: context),
               snapshot.trailingText == context.trailingText,
               let newlyPublished = publishedText(in: snapshot),
-              typedText.hasPrefix(newlyPublished) else { return false }
+              SuggestionSessionReconciler.hostNormalized(typedText).hasPrefix(newlyPublished) else { return false }
         // Once the capture is a window, its caret location may be relative to the window or to the
         // whole document, so it proves nothing there.
         return snapshot.precedingTextMayBeTruncated
@@ -43,9 +43,11 @@ nonisolated struct TypingPredictionCandidate {
         accepts(snapshot) && publishedText(in: snapshot)?.count == typedText.count
     }
 
+    /// Compared through the host-punctuation fold: Chromium publishes a typed space as U+00A0 first.
     private func publishedText(in snapshot: FocusedInputSnapshot) -> Substring? {
         SlidingTextWindow.appendedText(
-            live: snapshot.precedingText, base: context.precedingText,
+            live: SuggestionSessionReconciler.hostNormalized(snapshot.precedingText),
+            base: SuggestionSessionReconciler.hostNormalized(context.precedingText),
             maximumAppendedUTF16: typedText.utf16.count
         )
     }

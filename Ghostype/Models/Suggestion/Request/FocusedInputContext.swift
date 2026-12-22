@@ -51,6 +51,7 @@ struct FocusedInputContext: Equatable, Sendable {
     let fieldPlaceholder: String?
     let focusedURLString: String?
     let isIntegratedTerminal: Bool
+    let isCodeEditorSurface: Bool
     /// Carries the immutable focus-observation identity across debounce/generation boundaries.
     /// Without this, later visual-context lookups could fall back to `elementIdentifier` alone and
     /// reintroduce the CFHash collision class this sequence is meant to avoid.
@@ -90,16 +91,10 @@ struct FocusedInputContext: Equatable, Sendable {
         fieldPlaceholder = snapshot.fieldPlaceholder
         focusedURLString = snapshot.focusedURLString
         isIntegratedTerminal = snapshot.isIntegratedTerminal
+        isCodeEditorSurface = snapshot.isCodeEditorSurface
         focusChangeSequence = snapshot.focusChangeSequence
         self.generation = generation
-        contentSignature = [
-            String(snapshot.selection.location),
-            String(snapshot.selection.length),
-            snapshot.precedingText,
-            snapshot.trailingText,
-            snapshot.trailingTextUnavailable ? "trailing-unknown" : "trailing-known",
-            snapshot.isSecure ? "secure" : "plain"
-        ].joined(separator: "::")
+        contentSignature = snapshot.contentSignature
     }
 
     /// True when the caret is at the end of its line (only whitespace before the next line break).

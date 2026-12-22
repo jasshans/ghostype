@@ -12,6 +12,20 @@ final class DateMacroEvaluatorTests: XCTestCase {
         return DateMacroEvaluator(now: { now }, calendar: calendar, locale: locale)
     }
 
+    /// The app keeps one evaluator for its lifetime, so a new time zone must reach it.
+    func test_timeZoneChangeAppliesToAnExistingEvaluator() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 4, hour: 20, minute: 0))!
+        let sut = DateMacroEvaluator(now: { now }, calendar: calendar, locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(sut.evaluate("now(24h)")?.insertionText, "20:00")
+
+        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+
+        XCTAssertEqual(sut.evaluate("now(24h)")?.insertionText, "05:00")
+        XCTAssertEqual(sut.evaluate("today(iso)")?.insertionText, "2026-06-05")
+    }
+
     func test_today_mediumLocaleFormat() {
         XCTAssertEqual(makeEvaluator().evaluate("today")?.insertionText, "Jun 4, 2026")
     }

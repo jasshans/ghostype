@@ -344,11 +344,15 @@ final class SuggestionInteractionState {
     /// those letters is then a real edit again, not an indefinitely tolerated publication delay.
     private func clearPublishedTypedInput(in context: FocusedInputContext, session: ActiveSuggestionSession) {
         guard let count = pendingTypedConsumedRange?.upperBound else { return }
-        let expectedPrefix = session.baseContext.precedingText + String(session.fullText.prefix(count))
         // Compared through the reconciler's host-punctuation fold: a smart-quote swap inside the
         // typed region is publication, not a still-lagging field, and must retire the sentinel.
-        if SuggestionSessionReconciler.hostNormalized(context.precedingText)
-            .hasPrefix(SuggestionSessionReconciler.hostNormalized(expectedPrefix)) {
+        // In a long document the captured window slides, so the anchor's front can be gone.
+        let published = SlidingTextWindow.appendedText(
+            live: SuggestionSessionReconciler.hostNormalized(context.precedingText),
+            base: SuggestionSessionReconciler.hostNormalized(session.baseContext.precedingText),
+            maximumAppendedUTF16: session.fullText.utf16.count
+        )
+        if published?.hasPrefix(SuggestionSessionReconciler.hostNormalized(String(session.fullText.prefix(count)))) == true {
             pendingTypedConsumedRange = nil
         }
     }

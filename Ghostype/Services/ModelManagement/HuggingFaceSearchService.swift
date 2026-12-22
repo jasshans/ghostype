@@ -34,8 +34,19 @@ final class HuggingFaceSearchService: ObservableObject {
     private var detailTask: Task<Void, Never>?
     private var loadMoreTask: Task<Void, Never>?
     private var accumulatedResults: [HFModelSearchResult] = []
+    /// The submitted search the results belong to; `searchQuery` follows the text field.
+    private var activeQuery = ""
+    private let searchModels: (_ query: String, _ limit: Int, _ offset: Int) async throws -> [HFModelSearchResult]
 
     private static let pageSize = 20
+
+    init(
+        searchModels: @escaping (_ query: String, _ limit: Int, _ offset: Int) async throws -> [HFModelSearchResult] = {
+            try await HuggingFaceAPIClient.searchModels(query: $0, limit: $1, offset: $2)
+        }
+    ) {
+        self.searchModels = searchModels
+    }
 
     func search() {
         let query = searchQuery.trimmingCharacters(in: .whitespaces)
@@ -45,14 +56,13 @@ final class HuggingFaceSearchService: ObservableObject {
         loadMoreTask?.cancel()
         detailState = .idle
         accumulatedResults = []
+        activeQuery = query
 
         searchTask = Task {
             searchState = .searching
 
             do {
-                let results = try await HuggingFaceAPIClient.searchModels(
-                    query: query, limit: Self.pageSize, offset: 0
-                )
+                let results = try await searchModels(query, Self.pageSize, 0)
                 guard !Task.isCancelled else { return }
 
                 if results.isEmpty {
@@ -73,7 +83,7 @@ final class HuggingFaceSearchService: ObservableObject {
     }
 
     func loadMore() {
-        let query = searchQuery.trimmingCharacters(in: .whitespaces)
+        let query = activeQuery
         guard !query.isEmpty, hasMoreResults, !isLoadingMore else { return }
 
         loadMoreTask?.cancel()
@@ -82,9 +92,7 @@ final class HuggingFaceSearchService: ObservableObject {
             defer { isLoadingMore = false }
 
             do {
-                let nextPage = try await HuggingFaceAPIClient.searchModels(
-                    query: query, limit: Self.pageSize, offset: accumulatedResults.count
-                )
+                let nextPage = try await searchModels(query, Self.pageSize, accumulatedResults.count)
                 guard !Task.isCancelled else { return }
 
                 accumulatedResults.append(contentsOf: nextPage)
@@ -146,6 +154,7 @@ final class HuggingFaceSearchService: ObservableObject {
         hasMoreResults = false
         isLoadingMore = false
         accumulatedResults = []
+        activeQuery = ""
     }
 
     static func makeDownloadableModel(

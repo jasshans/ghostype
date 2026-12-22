@@ -349,6 +349,25 @@ final class TypingHistoryStoreTests: XCTestCase {
         return FocusSnapshot(applicationName: "Mail", bundleIdentifier: app, capability: .supported, context: input)
     }
 
+    /// A card number typed half before and half after a visit to another app matches no rule in either
+    /// half; ordinary writing in the second session is still learned.
+    func test_aSecretSplitOverTwoSessionsIsNotLearned() {
+        let store = makeStore()
+        store.setRecording(true)
+        var learned: [String] = []
+        store.onDidFinishRecording = { text, _ in learned.append(text) }
+        let firstHalf = "My card number is 4111 1111"
+        let whole = firstHalf + " 1111 1111 and it expires next December"
+
+        store.observe(focus(firstHalf, element: "body", sequence: 1)) { true }
+        store.observe(focus("", element: "search", sequence: 2)) { true }
+        learned.removeAll()
+        store.observe(focus(whole, element: "body", sequence: 3)) { true }
+        store.observe(focus("", element: "search", sequence: 4)) { true }
+
+        XCTAssertEqual(learned, [" and it expires next December"])
+    }
+
     func test_returningToAFieldContinuesItsRecord() {
         let store = makeStore()
         store.setRecording(true)

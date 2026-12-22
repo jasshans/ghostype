@@ -67,8 +67,8 @@ enum BaseCompletionPromptRenderer {
         // Sections are ordered from least to most volatile so a change invalidates as little of the
         // cached prompt as possible: everything after the first changed byte is re-decoded. The
         // clipboard is pinned per field and the screen excerpt only changes on a material update
-        // (`VisualContextExcerptStability`), while the history/vocabulary head is refreshed after every
-        // typing pause (`PromptHeadBurstCache`). The head therefore follows the screen text: placed
+        // (`VisualContextExcerptStability`), while the history/vocabulary head can change with
+        // any new sentence. The head therefore follows the screen text: placed
         // before it, each head refresh re-decoded the whole screen section as well.
         if let clip = Self.nonEmpty(clipboardContext) {
             sections.append(Self.contextSection("clipboard", "On the clipboard: \(clip)", priority: 35, maxChars: 400))

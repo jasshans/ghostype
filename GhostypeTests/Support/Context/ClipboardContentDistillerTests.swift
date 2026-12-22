@@ -88,4 +88,13 @@ final class ClipboardContentDistillerTests: XCTestCase {
             )
         }
     }
+
+    // MARK: - Blank lines
+
+    /// The coordinator distills raw clipboard text, where blank and divider lines are still present.
+    /// They carry nothing, so three paragraphs with gaps are still a short clipboard.
+    func test_blankAndDividerLinesDoNotMakeAClipboardLong() {
+        let clipboard = "first paragraph\n\nsecond paragraph\n-----\nthird paragraph"
+        XCTAssertEqual(ClipboardContentDistiller.distill(clipboard: clipboard, prefixText: "about the second one"), clipboard)
+    }
 }
