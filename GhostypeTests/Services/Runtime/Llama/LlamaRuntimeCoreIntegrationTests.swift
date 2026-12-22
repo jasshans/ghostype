@@ -248,6 +248,74 @@ final class LlamaRuntimeCoreIntegrationTests: XCTestCase {
         XCTAssertEqual(reused.text, fresh.text)
     }
 
+    /// Typing, a wrong letter, deleted words and a deleted sentence must never decode the document
+    /// before the caret again. A hybrid model can only return to a saved state, not cut its memory.
+    func testTypingAndEditingKeepThePromptWarm() throws {
+        let core = try makeCore()
+        defer { core.shutdown() }
+        let document = String(repeating: "We reviewed the project schedule and agreed on the next steps. ", count: 40)
+        let sentence = "I will send the updated budget to Katherine on Wednesday, then we discuss reimbursements."
+        let typed = sentence.indices.map { document + sentence[...$0] }
+        let edits = [
+            document + "I will send tz", document + "I will send t",
+            document + sentence, document + sentence.dropLast(5), document + sentence.dropLast(15),
+            document + sentence, document + sentence.dropLast(45), document + sentence, document + "Then"
+        ]
+        _ = try core.generate(prompt: document, options: options)
+
+        func milliseconds(_ prompts: [String]) throws -> (sorted: [Double], rebuilds: [String]) {
+            var times: [Double] = []
+            var rebuilds: [String] = []
+            for prompt in prompts {
+                let started = DispatchTime.now().uptimeNanoseconds
+                _ = try core.generate(prompt: prompt, options: options)
+                times.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000)
+                if core.lastReusedPromptTokens == 0, !core.lastSkippedPromptDecode { rebuilds.append(String(prompt.suffix(12))) }
+            }
+            return (times.sorted(), rebuilds)
+        }
+        for (label, prompts) in [("typing", typed), ("editing", edits)] {
+            let result = try milliseconds(prompts)
+            print("typing latency \(label) ms: median \(Int(result.sorted[result.sorted.count / 2])) max \(Int(result.sorted.last ?? 0)) rebuilds \(result.rebuilds)")
+            XCTAssertEqual(result.rebuilds, [], label)
+        }
+
+        let last = document + "Then we"
+        let reused = try core.generate(prompt: last, options: options)
+        core.resetPromptCache()
+        XCTAssertEqual(reused.text, try core.generate(prompt: last, options: options).text)
+    }
+
+    /// The next key cancels a request whose prompt is still being read. What was read must be kept:
+    /// throwing it away made every key during a long read start again from zero.
+    func testCancelledPromptReadIsContinuedByTheNextRequest() throws {
+        let core = try makeCore()
+        defer { core.shutdown() }
+        core.isParkingEnabled = { false }
+        let document = String(repeating: "We reviewed the project schedule and agreed on the next steps. ", count: 75)
+        let operationID = UUID()
+        // The first decode after a model load is slow; 0.2 s lands inside the read of 900 tokens.
+        _ = try core.generate(prompt: "Hello", options: options)
+        core.resetPromptCache()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { core.abortInFlightGeneration(operationID: operationID) }
+        XCTAssertThrowsError(try core.generate(prompt: document, options: options, operationID: operationID)) {
+            XCTAssertTrue($0 is CancellationError)
+        }
+
+        let next = document + "Then we"
+        let continued = try core.generate(prompt: next, options: options)
+        XCTAssertGreaterThan(core.lastReusedPromptTokens, 0)
+        // A key during a warm read must not cost the document either.
+        let warmID = UUID()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) { core.abortInFlightGeneration(operationID: warmID) }
+        _ = try? core.generate(prompt: next + " will send the final report to the whole team before Friday", options: options, operationID: warmID)
+        _ = try core.generate(prompt: next, options: options)
+        XCTAssertTrue(core.lastReusedPromptTokens > 0 || core.lastSkippedPromptDecode)
+
+        core.resetPromptCache()
+        XCTAssertEqual(continued.text, try core.generate(prompt: next, options: options).text)
+    }
+
     private var options: LlamaGenerationOptions {
         LlamaGenerationOptions(
             maxPredictionTokens: 12,

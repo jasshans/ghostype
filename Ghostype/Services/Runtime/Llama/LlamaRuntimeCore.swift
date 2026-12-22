@@ -763,17 +763,15 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
                             if status == .cancelled {
                                 // The caller's request was superseded between prompt batches. Do NOT rebuild
                                 // fresh here: that would decode the full stale prompt right after
-                                // its cancellation. A partially decoded new prompt has no matching
-                                // Swift description yet, so discard it and surface cancellation.
-                                engine.destroySequence(autocompleteSequenceID)
-                                autocompleteSequenceID = -1
+                                // its cancellation.
+                                keepPartialRead(sequenceID: autocompleteSequenceID, preparation: preparation)
                                 throw CancellationError()
                             }
                             if status != .ok {
                                 // Reuse failed mid-decode; fall through to fresh build.
                                 engine.destroySequence(autocompleteSequenceID)
                                 autocompleteSequenceID = -1
-                                return try buildFreshSequence(promptTokens: promptTokens, healingPrefix: healingPrefix, options: options)
+                                return try buildFreshSequence(preparation: preparation, options: options)
                             }
                         }
                         lastReusedPromptTokens = reusableTokenCount
@@ -799,7 +797,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
             engine.destroySequence(autocompleteSequenceID)
             autocompleteSequenceID = -1
         }
-        return try buildFreshSequence(promptTokens: promptTokens, healingPrefix: healingPrefix, options: options)
+        return try buildFreshSequence(preparation: preparation, options: options)
     }
 
     // MARK: - Private: parked fields ("Remember recent fields")
@@ -932,11 +930,28 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         return true
     }
 
+    /// A prompt read cancelled between batches holds a valid prefix of that prompt. Describing it
+    /// lets the next request, usually the same text plus one key, continue instead of starting over.
+    /// Must be called while holding `autocompleteLock`.
+    private func keepPartialRead(sequenceID: Int32, preparation: PreparedPrompt) {
+        let count = Int(engine.getCacheDiagnostics(sequenceID).decoded_token_count)
+        guard count > 0 else {
+            engine.destroySequence(sequenceID)
+            autocompleteSequenceID = -1
+            return
+        }
+        autocompleteSequenceID = sequenceID
+        autocompletePromptTokens = Array(preparation.promptTokens.prefix(count))
+        autocompletePromptBytes = preparation.promptBytes
+        autocompleteSamplingFingerprint = preparation.fingerprint
+    }
+
     private func buildFreshSequence(
-        promptTokens: [Int32],
-        healingPrefix: [UInt8],
+        preparation: PreparedPrompt,
         options: LlamaGenerationOptions
     ) throws -> Int32 {
+        let promptTokens = preparation.promptTokens
+        let healingPrefix = preparation.healingPrefix
         lastReusedPromptTokens = 0
         let config = Self.samplingConfig(from: options)
         let seqID = engine.createSequence(config)
@@ -957,12 +972,13 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         var tokens = promptTokens
         let status = engine.decodePrompt(seqID, &tokens, Int32(tokens.count), 0)
         guard status == .ok else {
-            engine.destroySequence(seqID)
             if status == .cancelled {
                 // Superseded between prompt batches; skip the remaining stale prompt so a new
                 // request can acquire the lock. Quiet cancellation, no runtime error.
+                keepPartialRead(sequenceID: seqID, preparation: preparation)
                 throw CancellationError()
             }
+            engine.destroySequence(seqID)
             throw LlamaRuntimeError.generationFailed("Prompt decoding failed.")
         }
 

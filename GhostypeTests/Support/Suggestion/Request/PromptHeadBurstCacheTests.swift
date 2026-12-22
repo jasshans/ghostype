@@ -45,13 +45,13 @@ final class PromptHeadBurstCacheTests: XCTestCase {
         var cache = PromptHeadBurstCache()
         let start = Date()
         cache.store(head, identityKey: 1, now: start)
-        // Hit at 1.5s slides the window: 1.5 + 2.0 = 3.5s expiry, not 2.0s.
-        let t1 = start.addingTimeInterval(1.5)
+        let window = PromptHeadBurstCache.defaultBurstWindow
+        let t1 = start.addingTimeInterval(window * 0.75)
         XCTAssertEqual(cache.head(for: 1, now: t1), head)
-        let t2 = start.addingTimeInterval(3.0)
+        // Past the window counted from the start, but inside the one the first hit began.
+        let t2 = t1.addingTimeInterval(window * 0.75)
         XCTAssertEqual(cache.head(for: 1, now: t2), head)
-        let t3 = start.addingTimeInterval(5.1)
-        XCTAssertNil(cache.head(for: 1, now: t3))
+        XCTAssertNil(cache.head(for: 1, now: t2.addingTimeInterval(window + 0.1)))
     }
 
     func test_storeOverwrites() {

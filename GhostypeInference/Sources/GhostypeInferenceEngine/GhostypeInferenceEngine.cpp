@@ -118,6 +118,14 @@ struct SequenceState {
     size_t checkpoint_memory_bytes = 0;
     int checkpoint_position = 0;
     int last_restore_replayed_tokens = 0;
+
+    // Host copies of the same state further back, oldest first. An edit behind the checkpoint
+    // above replays at most OLDER_CHECKPOINT_SPACING tokens instead of the whole prompt.
+    struct OlderCheckpoint {
+        int position;
+        std::vector<uint8_t> state;
+    };
+    std::vector<OlderCheckpoint> older_checkpoints;
     // The unmasked final logits row of the last prompt decode and the KV position it predicts.
     // Typing inside a word usually leaves the healed prompt tokens unchanged; reseedPrompt then
     // samples from this row instead of re-decoding the last prompt token (one full forward pass).
@@ -177,6 +185,10 @@ struct GhostypeInferenceEngine::Impl {
     // bounded. One saved state avoids n_rs_seq's multiplication of every recurrent state tensor.
     static constexpr int CHECKPOINT_TAIL_TOKENS = 8;
     static constexpr size_t MAX_CHECKPOINT_BYTES = 128 * 1024 * 1024;
+    // Copying state to the host is too slow for every keystroke, so older checkpoints are saved
+    // once per this many new tokens, and only for the text nearest the caret.
+    static constexpr int OLDER_CHECKPOINT_SPACING = 128;
+    static constexpr int MAX_OLDER_CHECKPOINTS = 2;
 
     // Token masks built once per model load (see buildTokenMasks). EOG tokens are deliberately
     // excluded so the stop check still fires; they are never emitted as text. `starts_new_word`
@@ -257,29 +269,66 @@ struct GhostypeInferenceEngine::Impl {
         seq.checkpoint_position = seq.kv_position_count;
     }
 
+    int nextOlderCheckpointPosition(const SequenceState& seq, int prompt_end) const {
+        const int last = seq.older_checkpoints.empty() ? 0 : seq.older_checkpoints.back().position;
+        return std::max(last + OLDER_CHECKPOINT_SPACING,
+                        prompt_end - OLDER_CHECKPOINT_SPACING * MAX_OLDER_CHECKPOINTS);
+    }
+
+    // Called under decode_mutex between batches. A failed copy only costs a later re-decode.
+    void saveOlderCheckpoint(SequenceState& seq) {
+        const size_t size = llama_state_seq_get_size_ext(
+            shared_ctx, SEQUENCE_ID, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+        if (size == 0 || size > MAX_CHECKPOINT_BYTES / MAX_OLDER_CHECKPOINTS) return;
+        std::vector<uint8_t> state;
+        if (seq.older_checkpoints.size() == MAX_OLDER_CHECKPOINTS) {
+            state = std::move(seq.older_checkpoints.front().state);
+            seq.older_checkpoints.erase(seq.older_checkpoints.begin());
+        }
+        state.resize(size);
+        if (llama_state_seq_get_data_ext(shared_ctx, state.data(), size, SEQUENCE_ID,
+                                         LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) != size) return;
+        seq.older_checkpoints.push_back({seq.kv_position_count, std::move(state)});
+    }
+
     // Restoring must precede seq_rm: the hybrid implementation asks its recurrent cache first,
     // and that cache cannot erase a suffix until its earlier state has been reinstalled.
     bool restorePromptCheckpoint(SequenceState& seq, int keep_positions) {
-        if (seq.prompt_checkpoint.empty() || keep_positions < seq.checkpoint_position ||
-            keep_positions > static_cast<int>(seq.decoded_tokens.size()) ||
-            keep_positions - seq.checkpoint_position > CHECKPOINT_TAIL_TOKENS) return false;
-        constexpr auto flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY | LLAMA_STATE_SEQ_FLAGS_ON_DEVICE;
-        if (llama_state_seq_set_data_ext(shared_ctx, seq.prompt_checkpoint.data(),
-                seq.prompt_checkpoint.size(), SEQUENCE_ID, flags) != seq.prompt_checkpoint.size()) {
+        if (keep_positions > static_cast<int>(seq.decoded_tokens.size())) return false;
+        while (!seq.older_checkpoints.empty() && seq.older_checkpoints.back().position > keep_positions) {
+            seq.older_checkpoints.pop_back();
+        }
+        const std::vector<uint8_t>* state = &seq.prompt_checkpoint;
+        int position = seq.checkpoint_position;
+        auto flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY | LLAMA_STATE_SEQ_FLAGS_ON_DEVICE;
+        const bool uses_older = seq.prompt_checkpoint.empty() || keep_positions < position ||
+            keep_positions - position > CHECKPOINT_TAIL_TOKENS;
+        if (uses_older) {
+            if (seq.older_checkpoints.empty()) return false;
+            state = &seq.older_checkpoints.back().state;
+            position = seq.older_checkpoints.back().position;
+            flags = LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY;
+            if (keep_positions - position > std::min(2 * OLDER_CHECKPOINT_SPACING, batch_size)) return false;
+        }
+        if (llama_state_seq_set_data_ext(shared_ctx, state->data(), state->size(),
+                                         SEQUENCE_ID, flags) != state->size()) {
             return false;
         }
-        if (!llama_memory_seq_rm(llama_get_memory(shared_ctx), SEQUENCE_ID,
-                                 seq.checkpoint_position, -1)) return false;
+        if (!llama_memory_seq_rm(llama_get_memory(shared_ctx), SEQUENCE_ID, position, -1)) return false;
+        if (uses_older) {
+            seq.prompt_checkpoint.clear();
+            seq.checkpoint_memory_bytes = 0;
+            seq.checkpoint_position = 0;
+        }
 
-        // At most CHECKPOINT_TAIL_TOKENS prompt tokens are replayed in the normal path. Do not
-        // sample during restoration: it must not advance RNG, penalties, or the visible output.
-        const int count = keep_positions - seq.checkpoint_position;
+        // Do not sample during restoration: it must not advance RNG, penalties, or the visible output.
+        const int count = keep_positions - position;
         if (count > 0) {
             llama_batch batch = llama_batch_init(count, 0, 1);
             batch.n_tokens = count;
             for (int i = 0; i < count; ++i) {
-                batch.token[i] = seq.decoded_tokens[seq.checkpoint_position + i];
-                batch.pos[i] = seq.checkpoint_position + i;
+                batch.token[i] = seq.decoded_tokens[position + i];
+                batch.pos[i] = position + i;
                 batch.n_seq_id[i] = 1;
                 batch.seq_id[i][0] = SEQUENCE_ID;
                 batch.logits[i] = 0;
@@ -839,6 +888,14 @@ EngineStatus GhostypeInferenceEngine::decodePrompt(int32_t sequence_id,
         }
 
         int chunk_end = std::min(cursor + batch_cap, end);
+        if (impl_->needs_prompt_checkpoint) {
+            int next = impl_->nextOlderCheckpointPosition(*seq, total_end_position);
+            if (seq->kv_position_count >= next) {
+                impl_->saveOlderCheckpoint(*seq);
+                next = impl_->nextOlderCheckpointPosition(*seq, total_end_position);
+            }
+            if (next > seq->kv_position_count) chunk_end = std::min(chunk_end, next - start_position);
+        }
         // Split at the checkpoint boundary once, before decoding the final prompt tail.
         if (impl_->needs_prompt_checkpoint && start_position + cursor < checkpoint_position) {
             chunk_end = std::min(chunk_end, checkpoint_position - start_position);
@@ -1083,6 +1140,7 @@ bool GhostypeInferenceEngine::trimKV(int32_t sequence_id, int keep_positions) {
     if (keep_positions == 0) {
         ok = llama_memory_seq_rm(memory, Impl::SEQUENCE_ID, 0, -1);
         seq->prompt_checkpoint.clear();
+        seq->older_checkpoints.clear();
         seq->checkpoint_memory_bytes = 0;
         seq->checkpoint_position = 0;
     } else if (keep_positions == seq->kv_position_count) {
