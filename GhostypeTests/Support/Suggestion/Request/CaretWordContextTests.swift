@@ -81,4 +81,21 @@ final class CaretWordContextTests: XCTestCase {
             XCTAssertEqual(CaretWordContext.unfinishedWord(in: text), expected, text.debugDescription)
         }
     }
+
+    /// Chromium stores a space typed at the end of a line as U+00A0 until the next character arrives.
+    func testNonBreakingSpaceCommitsTheWordLikeAPlainSpace() {
+        for (typed, delimiter) in [("\u{00A0}", " "), (",\u{00A0}", ", ")] {
+            XCTAssertEqual(
+                CaretWordContext.committedWord(in: "please send teh" + typed),
+                CaretWordContext.CommittedWord(word: "teh", delimiter: delimiter)
+            )
+        }
+        XCTAssertEqual(
+            TypoCorrectionReplacementPlanner.plan(
+                precedingText: "please send teh\u{00A0}", expectedTypo: "teh", correctedWord: "the", requiresTrailingSpace: true
+            ),
+            TypoCorrectionReplacement(deletingUTF16Count: 4, replacementText: "the ")
+        )
+        XCTAssertNil(CaretWordContext.committedWord(in: "please send teh \u{00A0}"))
+    }
 }

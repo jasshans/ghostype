@@ -691,6 +691,19 @@ final class SuggestionCoordinatorPredictionTests: SuggestionCoordinatorRigTestCa
         XCTAssertEqual(rig.coordinator.pinnedClipboardContext(rawContext: raw), "now relevant")
     }
 
+    /// The pin may only grow: a line named later joins it, and nothing else moves.
+    func test_pinnedClipboardContext_addsALineOfALongClipboardOnceItsWordIsTyped() {
+        let rig = retained(makeCoordinatorRig())
+        rig.clipboardFilter.filtered = "The office is closed\nContoso ref 4471\nFabrikam ref 9920\nLunch at noon\nTheo"
+        func pinned(after text: String) -> String? {
+            rig.coordinator.pinnedClipboardContext(rawContext: GhostypeTestFixtures.focusedInputSnapshot(precedingText: text))
+        }
+        XCTAssertEqual(pinned(after: "Hi, the "), "The office is closed")
+        XCTAssertEqual(pinned(after: "Hi, the number for Contoso"), "The office is closed", "The word is not finished yet")
+        XCTAssertEqual(pinned(after: "Hi, the number for Contoso is "), "The office is closed\nContoso ref 4471")
+        XCTAssertEqual(pinned(after: "Hi, the number "), "The office is closed\nContoso ref 4471", "Deleting a word keeps the pin")
+    }
+
     func test_fieldSwitchDropsThePinnedClipboardVerdict() {
         let rig = retained(makeCoordinatorRig())
         _ = rig.interactionState.materializeContext(from: rig.focusProvider.snapshot.context!)

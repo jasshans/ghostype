@@ -136,6 +136,13 @@ final class FocusSnapshotResolverSelectionTests: XCTestCase {
         XCTAssertEqual(selected.source, "unknown primary-fallback")
     }
 
+    // MARK: - Selected text
+
+    func testASelectAllInALongDocumentReadsOnlyOneWindowOfIt() {
+        XCTAssertEqual(FocusSnapshotResolver.selectedTextReadRange(from: 0, to: 1_000_000).length, FocusSnapshotResolver.focusedTextContextWindowUTF16)
+        XCTAssertEqual(FocusSnapshotResolver.selectedTextReadRange(from: 120, to: 126), NSRange(location: 120, length: 6))
+    }
+
     // MARK: - Line-content-edge paragraph key
 
     /// Builds the paragraph from the same before-caret window `nativeTextWindow` produces: at most

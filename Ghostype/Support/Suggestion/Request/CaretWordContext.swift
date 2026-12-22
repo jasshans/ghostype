@@ -29,7 +29,8 @@ nonisolated enum CaretWordContext {
     static func committedWord(in text: String) -> CommittedWord? {
         var body = text
         var delimiter = ""
-        if body.last == " " {
+        // Chromium stores a space typed at the end of a line as U+00A0 until the next character.
+        if body.last == " " || body.last == "\u{00A0}" {
             body.removeLast()
             delimiter = " "
         }

@@ -44,6 +44,9 @@ protocol SuggestionFocusProviding: AnyObject {
     /// provider-side caches built from pre-mutation reads must not serve the next capture.
     /// Providers without such caches use the default no-op.
     func invalidateTransientCaretCaches()
+
+    /// Returns an idle-slowed focus poll to full cadence without reading Accessibility.
+    func resumeActivePolling()
 }
 
 extension SuggestionFocusProviding {
@@ -53,6 +56,8 @@ extension SuggestionFocusProviding {
 
     /// Default: nothing cached, nothing to invalidate.
     func invalidateTransientCaretCaches() {}
+
+    func resumeActivePolling() {}
 
     /// Refreshes only when the last capture is older than `maxAgeMilliseconds`. The suggestion
     /// pipeline performs several captures per keystroke (host-publish poll, post-debounce check,

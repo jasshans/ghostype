@@ -36,15 +36,11 @@ enum CompletionContentPolicy {
     /// Punctuation that closes or continues the previous word and never starts a new one.
     private static let closingPunctuation: Set<Character> = [",", ".", ";", ":", "!", "?", "…"]
 
-    private static let metaPhrases: [String] = [
-        "i'm not sure what you mean",
-        "i am not sure what you mean",
-        "as an ai",
-        "as a language model",
-        "i cannot help",
-        "i can't help",
-        "i don't understand the question"
-    ]
+    /// Whole words only ("as an airline pilot" is prose), and "I can't help but…" is no refusal.
+    private static let metaPhrasePattern = "(^| )("
+        + "i'm not sure what you mean|i am not sure what you mean|as an ai|as a language model|i don't understand the question"
+        + #"|i (cannot|can't) help(?! (but|it|myself|feeling)\b)"#
+        + #")(?![\p{L}\p{N}])"#
 
     static func rejection(for completion: String, precedingText: String) -> Rejection? {
         if !hasWordContent(completion) {
@@ -152,6 +148,6 @@ enum CompletionContentPolicy {
            !precedingText.contains("<") {
             return true
         }
-        return metaPhrases.contains { lowered.hasPrefix($0) || lowered.contains(" \($0)") }
+        return lowered.range(of: metaPhrasePattern, options: .regularExpression) != nil
     }
 }

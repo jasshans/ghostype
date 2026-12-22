@@ -373,6 +373,51 @@ final class SuggestionSettingsModelTests: XCTestCase {
         XCTAssertEqual(model.endpointCredentialRevision, 2)
     }
 
+    /// The power switcher re-applies the stored profile, so a pick that skips it would be reverted.
+    func test_choosingAnEngineWhilePowerSwitchingIsOnEditsTheCurrentProfile() {
+        let model = makeModel()
+        model.setPluggedInProfile(.llama(filename: "large.gguf"))
+        model.setBatteryProfile(.llama(filename: "tiny.gguf"))
+        model.chooseEngine(.appleIntelligence, localModelFilename: nil)
+        XCTAssertEqual(model.selectedEngine, .appleIntelligence, "Without switching the pick applies directly")
+        XCTAssertEqual(model.pluggedInProfile, .llama(filename: "large.gguf"))
+
+        model.setPowerBasedModelSwitchingEnabled(true)
+        model.isPluggedIn = { false }
+        model.setOpenAICompatibleModelName("gemma4")
+        model.chooseEngine(.openAICompatible, localModelFilename: nil)
+        XCTAssertEqual(model.batteryProfile, .openAICompatible(modelName: "gemma4"))
+        XCTAssertEqual(model.pluggedInProfile, .llama(filename: "large.gguf"))
+
+        model.chooseOpenAICompatibleModelName("qwen3")
+        XCTAssertEqual(model.openAICompatibleModelName, "qwen3")
+        XCTAssertEqual(model.batteryProfile, .openAICompatible(modelName: "qwen3"))
+
+        // Discovery that finishes after plugging in must not turn the local profile into an endpoint.
+        model.isPluggedIn = { true }
+        model.chooseOpenAICompatibleModelName("other")
+        XCTAssertEqual(model.pluggedInProfile, .llama(filename: "large.gguf"))
+    }
+
+    /// The endpoint's setup fields show only while it is the selected engine.
+    func test_choosingTheEndpointBeforeItHasAModelOpensItsSetupWithPowerSwitchingOn() {
+        let model = makeModel()
+        model.setPowerBasedModelSwitchingEnabled(true)
+        XCTAssertEqual(model.openAICompatibleModelName, "")
+        model.chooseEngine(.openAICompatible, localModelFilename: nil)
+        XCTAssertEqual(model.selectedEngine, .openAICompatible)
+    }
+
+    func test_anEmptyKeyFieldIsNotSavedOverAnUnreadableStoredKey() {
+        func saves(_ draft: String, unread: Bool) -> Bool {
+            EngineAndModelPaneView.shouldSaveEndpointAPIKey(draft: draft, isStoredKeyUnread: unread)
+        }
+        XCTAssertFalse(saves("", unread: true))
+        XCTAssertFalse(saves(" \n", unread: true), "The store trims, so blanks would delete the key too")
+        XCTAssertTrue(saves("new-key", unread: true))
+        XCTAssertTrue(saves("", unread: false), "Clearing a key that was shown still deletes it")
+    }
+
     func test_initializePowerProfiles_seedsOnlyPristineProfiles() {
         let model = makeModel()
 
@@ -697,6 +742,22 @@ final class SuggestionSettingsModelTests: XCTestCase {
 
         XCTAssertFalse(model.isTemporarilyPaused)
         XCTAssertTrue(model.isGloballyEnabled)
+    }
+
+    /// The Settings switches read "off" during a pause, and turning them on ends it.
+    func test_settingActiveEndsAPause() {
+        let model = makeModel()
+        XCTAssertTrue(model.isActive)
+        model.pauseSuggestions(for: .indefinitely)
+        XCTAssertFalse(model.isActive)
+
+        model.setActive(true)
+        XCTAssertTrue(model.isActive)
+        XCTAssertNil(model.pauseState)
+
+        model.setActive(false)
+        XCTAssertFalse(model.isActive)
+        XCTAssertFalse(model.isGloballyEnabled)
     }
 
     func test_timedPause_persistsWhileActiveAndClearPauseRemovesIt() {

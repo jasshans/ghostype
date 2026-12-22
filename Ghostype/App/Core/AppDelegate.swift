@@ -24,7 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let permissionGuidanceController: PermissionGuidanceController
     let suggestionSettings: SuggestionSettingsModel
     let foundationModelAvailabilityService: FoundationModelAvailabilityService
-    let powerSourceMonitor: PowerSourceMonitor
     let suggestionCoordinator: SuggestionCoordinator
     let dailyCompletionStats: DailyCompletionStats
     let inlineCommandCoordinator: InlineCommandCoordinator
@@ -58,7 +57,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         permissionGuidanceController = environment.permissionGuidanceController
         suggestionSettings = environment.suggestionSettings
         foundationModelAvailabilityService = environment.foundationModelAvailabilityService
-        powerSourceMonitor = environment.powerSourceMonitor
         suggestionCoordinator = environment.suggestionCoordinator
         dailyCompletionStats = environment.dailyCompletionStats
         inlineCommandCoordinator = environment.inlineCommandCoordinator

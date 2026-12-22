@@ -6,18 +6,30 @@ import Foundation
 extension SuggestionCoordinator {
     func beginTypingPrediction(for request: SuggestionRequest) {
         clearTypingPrediction()
+        // A speculative request waits for the host to publish its text (see `followPublishedSpeculation`).
+        guard pendingSpeculativeContext == nil else { return }
+        predictAhead(of: request.context)
+    }
+
+    /// The host published the text a speculative request is still answering. From here it is an
+    /// ordinary request, so the next matching letters keep it running instead of starting over.
+    /// `pendingSpeculativeContext` stays until then: an answer with no letters typed still needs it.
+    func followPublishedSpeculation(_ context: FocusedInputContext) {
+        guard state == .generating, typingPrediction == nil else { return }
+        predictAhead(of: context)
+    }
+
+    private func predictAhead(of context: FocusedInputContext) {
         // Internal partial collection must not add speculative traffic to configured endpoints.
-        // Post-acceptance speculation has its own publication contract and is kept separate.
         guard settingsSnapshot.predictAheadWhileTyping,
               settingsSnapshot.selectedEngine != .openAICompatible,
-              pendingSpeculativeContext == nil, !request.context.isSecure,
-              request.context.selection.length == 0,
+              !context.isSecure, context.selection.length == 0,
               !userDefaults.bool(forKey: Self.speculativePrefetchDisabledDefaultsKey) else { return }
         // Apple's first snapshot can arrive near the end of a short completion. Retaining a
         // request with no predicted letters added a 150ms catch-up timeout before regenerating
         // for the user's last key. Native llama still benefits from that grace during token decode.
         typingPrediction = TypingPredictionCandidate(
-            context: request.context,
+            context: context,
             requiresInitialPrediction: settingsSnapshot.selectedEngine == .appleIntelligence
         )
     }
@@ -35,6 +47,8 @@ extension SuggestionCoordinator {
         guard var candidate = typingPrediction, let raw = focusModel.snapshot.context,
               candidate.append(characters, in: raw, at: ProcessInfo.processInfo.systemUptime) else { return false }
         typingPrediction = candidate
+        // The candidate validates the published text itself from the first retained letter on.
+        pendingSpeculativeContext = nil
         delayedStreamPresentation?.cancel()
         delayedStreamPresentation = nil
         // A previous partial was measured from an earlier caret. Reset only display monotonicity;

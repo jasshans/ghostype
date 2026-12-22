@@ -11,15 +11,26 @@ import Foundation
 /// input keywords are fixed (English), like code, so they do not change per locale.
 struct DateMacroEvaluator: MacroEvaluating {
     private let now: () -> Date
-    private let calendar: Calendar
-    private let locale: Locale
+    /// Read on every use: the app's one evaluator lives through time zone changes, and an
+    /// `autoupdatingCurrent` calendar turns into a fixed copy as soon as its locale is set.
+    private let currentCalendar: () -> Calendar
+    private let currentLocale: () -> Locale
 
-    init(now: @escaping () -> Date, calendar: Calendar = .current, locale: Locale = .current) {
+    private var locale: Locale { currentLocale() }
+    private var calendar: Calendar {
+        var calendar = currentCalendar()
+        calendar.locale = locale
+        return calendar
+    }
+
+    init(
+        now: @escaping () -> Date,
+        calendar: @autoclosure @escaping () -> Calendar = .current,
+        locale: @autoclosure @escaping () -> Locale = .current
+    ) {
         self.now = now
-        var resolved = calendar
-        resolved.locale = locale
-        self.calendar = resolved
-        self.locale = locale
+        currentCalendar = calendar
+        currentLocale = locale
     }
 
     func evaluate(_ query: String) -> MacroResult? {

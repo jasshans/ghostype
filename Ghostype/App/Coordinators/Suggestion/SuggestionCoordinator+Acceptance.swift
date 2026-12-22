@@ -239,6 +239,9 @@ extension SuggestionCoordinator {
         lastAcceptanceAt = Date()
         focusModel.invalidateTransientCaretCaches()
 
+        // The field as it reads right before this insert, earlier accepts the host still owes included.
+        let fieldText = interactionState.isAwaitingPostInsertionSync ? wordBoundaryText : liveContext.precedingText
+
         if preparedContinuation == nil, sessionForAcceptance.advancing(by: acceptedChunk.count).isExhausted {
             prepareContinuation(after: sessionForAcceptance, rawContext: rawContext)
         }
@@ -258,7 +261,7 @@ extension SuggestionCoordinator {
             // Remember what we just committed and the text it followed. `apply` consumes this to drop
             // a regeneration that only re-proposes the same tail before the host publishes the insert
             // (see the `schedulePredictionAfterHostPublishDelay` rationale below).
-            lastAcceptedTail = AcceptedSuggestionTail(text: acceptedChunk, precedingText: liveContext.precedingText)
+            lastAcceptedTail = AcceptedSuggestionTail(text: acceptedChunk, precedingText: fieldText)
             let workID = currentWorkID
             deferAcceptanceBookkeeping { [weak self] in
                 self?.logStage(
@@ -274,7 +277,7 @@ extension SuggestionCoordinator {
             // *after* the `hideOverlay` above, which routes through `onStateChange(.hidden)` and
             // turns interception off; arming re-asserts it. See `armPostExhaustionAcceptance`.
             let expected = SpeculativeAcceptanceContext.optimisticSnapshot(
-                after: rawContext, inserting: insertionText
+                after: rawContext, precedingText: fieldText + insertionText
             )
             if SuggestionRequestFactory.shouldGenerateSuggestion(
                 for: expected.precedingText, suggestWithinWords: settingsSnapshot.suggestWithinWords
@@ -285,7 +288,7 @@ extension SuggestionCoordinator {
             // idling through the publish poll first; the poll below validates the bet (see
             // dispatchSpeculativePostAcceptanceGeneration).
             if !hasPreparedContinuation {
-                dispatchSpeculativePostAcceptanceGeneration(rawContext: rawContext, insertionChunk: insertionText)
+                dispatchSpeculativePostAcceptanceGeneration(expected: expected, insertionChunk: insertionText)
             }
             // Wait for the host to actually publish the inserted text before regenerating. A bare
             // `schedulePrediction()` here reads pre-insertion AX in Chromium editors (the publish lags
@@ -689,8 +692,9 @@ extension SuggestionCoordinator {
         }
         state = .ready(text: advancedSession.remainingText, latency: advancedSession.latency)
         // Nearly typed through: fetch what comes next into the cache now, so exhausting this
-        // suggestion lands on a ready one instead of a blank gap (see `prefetchContinuation`).
-        if let rawContext = focusModel.snapshot.context {
+        // suggestion lands on a ready one instead of a blank gap (see `prefetchContinuation`). An
+        // answer still being generated is only short because its next words are on their way.
+        if !keptTypingPrediction, let rawContext = focusModel.snapshot.context {
             prefetchContinuation(after: advancedSession, rawContext: rawContext)
         }
         if isHoldingForHostMarkedText {
@@ -771,7 +775,8 @@ extension SuggestionCoordinator {
     private func recordSuggestionAcceptedIfFirstChunk(of session: ActiveSuggestionSession) {
         guard session.consumedCharacterCount == 0 else { return }
         qualityMetricsStore.recordAcceptedSuggestion()
-        if !session.kind.isCorrection {
+        // The Context pane promises that text in its live preview is not saved.
+        if !session.kind.isCorrection, session.baseContext.bundleIdentifier != Bundle.main.bundleIdentifier {
             qualityMetricsStore.recordAcceptedForRating(
                 text: session.fullText,
                 appIdentifier: session.baseContext.bundleIdentifier,
@@ -880,6 +885,8 @@ extension SuggestionCoordinator {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             guard let self else { return }
             self.focusModel.refreshNow()
+            // The refresh may have found the host's own inline prediction in the ghost's place.
+            guard !self.updateHostMarkedTextHold(for: self.focusModel.snapshot) else { return }
             self.reconcileActiveSession(with: self.focusModel.snapshot)
         }
     }

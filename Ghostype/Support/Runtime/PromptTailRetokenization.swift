@@ -4,8 +4,8 @@ import Foundation
 /// Decides how much of the previous prompt's tokenization a new prompt can keep, so a keystroke
 /// retokenizes only the changed tail instead of the whole prompt.
 ///
-/// The prompt's preface is kept byte-stable across keystrokes (`PromptHeadBurstCache`, the pinned
-/// clipboard and screen sections), so only the caret text at the end usually changes. Tokenizers
+/// The prompt's preface is kept byte-stable across keystrokes (the pinned clipboard
+/// and screen sections), so only the caret text at the end usually changes. Tokenizers
 /// can merge across any byte, though, so the cut must sit where the old tokenization already had a
 /// boundary and where nothing after it can merge backwards: right after a line break, before a
 /// non-whitespace byte that is unchanged in both prompts (runs of line breaks and indentation are

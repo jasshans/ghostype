@@ -56,6 +56,9 @@ final class SuggestionInserter {
     /// `docs/POLLING_AND_DELAYS.md`; tune on device.
     private static let pasteboardRestoreDelay: TimeInterval = 0.3
 
+    /// Lets the host apply the synthetic backspaces of `replace` before its text is pasted.
+    private static let pasteAfterDeleteDelay: TimeInterval = 0.06
+
     init(suppressionController: InputSuppressionController) {
         self.suppressionController = suppressionController
     }
@@ -143,6 +146,9 @@ final class SuggestionInserter {
 
         var events: [CGEvent] = []
         events.reserveCapacity(plan.backspaceCount * 2 + 2)
+        // A composing input method would swallow the keystroke, as in `insert(_:)`, after the
+        // backspaces already removed the old text.
+        let pastesText = !plan.insertUTF16.isEmpty && isComposingIMEActiveProvider()
 
         for _ in 0..<plan.backspaceCount {
             guard let down = CGEvent(keyboardEventSource: nil, virtualKey: Self.backspaceKeyCode, keyDown: true),
@@ -176,8 +182,17 @@ final class SuggestionInserter {
             suppressionController.markSynthetic(event)
             event.flags = []
         }
-        for event in events {
+        let deleteEventCount = plan.backspaceCount * 2
+        for event in pastesText ? events.prefix(deleteEventCount) : events[...] {
             event.post(tap: .cghidEventTap)
+        }
+        if pastesText {
+            // The paste takes another route into the app than the backspaces and must land after them.
+            let insertEvents = events.dropFirst(deleteEventCount)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteAfterDeleteDelay) { [weak self] in
+                guard let self, !self.insertViaPaste(text) else { return }
+                for event in insertEvents { event.post(tap: .cghidEventTap) }
+            }
         }
 
         lastErrorMessage = nil

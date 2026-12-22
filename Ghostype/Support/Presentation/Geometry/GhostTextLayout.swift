@@ -25,11 +25,16 @@ struct GhostTextLayout: Equatable {
         /// UTF-16 range of `text` inside the full suggestion.
         let utf16Range: NSRange
         let text: String
-        /// Pen position of the row's first glyph (left edge for LTR, right edge for RTL).
+        /// The row's left edge, where drawing starts in either direction.
         let penX: CGFloat
         let baselineY: CGFloat
         /// Typographic width of the row's text.
         let width: CGFloat
+
+        /// The edge the row's text starts reading from, where the host's caret sits.
+        func leadingX(isRightToLeft: Bool) -> CGFloat {
+            isRightToLeft ? penX + width : penX
+        }
     }
 
     struct Input {
@@ -357,10 +362,13 @@ struct GhostTextLayout: Equatable {
         firstBaselineY: CGFloat
     ) -> GhostTextLayout? {
         let total = attributed.length
+        // The consumed text sits between the anchor and the rest, which therefore starts to its left.
+        let consumed = Self.row(attributed, range: NSRange(location: 0, length: input.consumedUTF16), penX: 0, baselineY: 0)
+        let startX = input.anchorTopLeft.x - consumed.width
         var range = NSRange(location: input.consumedUTF16, length: total - input.consumedUTF16)
         if let band = input.wrapBand {
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-            let budget = max(0, input.anchorTopLeft.x - band.lowerBound - input.keycapWidth)
+            let budget = max(0, startX - band.lowerBound - input.keycapWidth)
             let suggested = range.location + CTTypesetterSuggestLineBreak(typesetter, range.location, Double(budget))
             let end = wordBoundedBreak(attributed.string as NSString, from: range.location, suggested: suggested)
             guard end > range.location else { return nil }
@@ -370,7 +378,7 @@ struct GhostTextLayout: Equatable {
         guard !text.contains(where: \.isNewline) else { return nil }
         let line = CTLineCreateWithAttributedString(attributed.attributedSubstring(from: range))
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        let row = Row(utf16Range: range, text: text, penX: input.anchorTopLeft.x - width, baselineY: firstBaselineY, width: width)
+        let row = Row(utf16Range: range, text: text, penX: startX - width, baselineY: firstBaselineY, width: width)
         let keycapFrame: CGRect? = input.keycapWidth > 0
             ? CGRect(
                 x: row.penX - keycapGap - input.keycapWidth,

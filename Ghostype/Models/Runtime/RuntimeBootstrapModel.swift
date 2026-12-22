@@ -20,6 +20,8 @@ final class RuntimeBootstrapModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var runtimeTask: Task<Void, Never>?
     private var runtimeTaskID = 0
+    /// The model to select once a re-scan finds it; see `selectModelWhenInstalled`.
+    private var pendingModelFilename: String?
 
     /// Called immediately before the runtime begins switching models so suggestion state can reset.
     var onWillReloadModel: (() -> Void)?
@@ -67,6 +69,20 @@ final class RuntimeBootstrapModel: ObservableObject {
     /// Triggers a fresh scan of local model files after downloads complete.
     func refreshAvailableModels() {
         runtimeManager.refreshAvailableModels()
+        // After the re-scan, not in the `$availableModels` sink: that one runs before the manager
+        // stores the new list, and the manager would reject a filename it does not know yet.
+        if let pendingModelFilename, availableModels.contains(where: { $0.filename == pendingModelFilename }) {
+            selectModelWithoutLoading(pendingModelFilename)
+        }
+    }
+
+    /// Selects a model now if it is installed, otherwise as soon as its download lands, which can be
+    /// long after the window that started it closed. Any other pick in between replaces it, and nil
+    /// drops it.
+    func selectModelWhenInstalled(_ filename: String?) {
+        pendingModelFilename = filename
+        guard let filename, availableModels.contains(where: { $0.filename == filename }) else { return }
+        Task { await selectModel(filename) }
     }
 
     /// Starts runtime preparation exactly once and keeps duplicate launch attempts idempotent.
@@ -106,6 +122,7 @@ final class RuntimeBootstrapModel: ObservableObject {
         guard availableModels.contains(where: { $0.filename == filename }) else {
             return
         }
+        pendingModelFilename = nil
 
         // `modelFilePath` names the model that is loaded or loading, which `selectModelWithoutLoading`
         // can leave behind the selection.
@@ -134,10 +151,9 @@ final class RuntimeBootstrapModel: ObservableObject {
     /// resolves the selection on every prepare, so the next on-demand fallback or engine switch
     /// loads this model, replacing any model a previous fallback left loaded.
     func selectModelWithoutLoading(_ filename: String) {
-        guard availableModels.contains(where: { $0.filename == filename }),
-              selectedModelFilename != filename else {
-            return
-        }
+        guard availableModels.contains(where: { $0.filename == filename }) else { return }
+        pendingModelFilename = nil
+        guard selectedModelFilename != filename else { return }
 
         selectedModelFilename = filename
         persistSelectedModelFilename(filename)

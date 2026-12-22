@@ -73,8 +73,7 @@ enum SuggestionRequestFactory {
         let languageInstruction = LanguageCatalog.promptInstruction(for: settings.responseLanguages)
         let boundedClipboardContext = activeClipboardContext(
             rawContext: clipboardContext,
-            settings: settings,
-            prefixText: prefixText
+            settings: settings
         )
         // Screen contents never leave the Mac, like learned vocabulary and typing history.
         // The OpenAI-compatible engine may point at a network URL, so the visual-context
@@ -210,6 +209,9 @@ enum SuggestionRequestFactory {
 
         guard maxCharacters > 0, maxWords > 0 else { return "" }
         let stable = configuration.stablePrefixWindow
+        if stable, precedingText.utf16.count >= FocusedInputSnapshot.textWindowUTF16 {
+            return contentAnchoredSuffix(of: precedingText.suffix(maxCharacters), maxWords: maxWords)
+        }
         let characterWindow = String(precedingText.dropFirst(
             droppedCount(total: precedingText.count, cap: maxCharacters, stable: stable)
         ))
@@ -235,6 +237,30 @@ enum SuggestionRequestFactory {
         return min(total - 1, (overflow + step - 1) / step * step)
     }
 
+    /// The prompt prefix for text that fills the capture window. Capture then drops one unit off the
+    /// front per key while the length stays put, so a start counted from either end slides with every
+    /// key. This start is chosen by content: of the word starts that keep between half and all of
+    /// `window`, the one whose next characters hash lowest. The same text wins until it leaves that
+    /// range or a lower one enters it, which takes hundreds of typed characters.
+    private static func contentAnchoredSuffix(of window: Substring, maxWords: Int) -> String {
+        let words = window.split(whereSeparator: { $0.isWhitespace })
+        let half = window.index(window.startIndex, offsetBy: window.count / 2)
+        // The first word may be cut by the window, so it is never a start.
+        let wordStarts = words.enumerated().dropFirst(max(1, words.count - maxWords))
+            .filter { $0.element.startIndex <= half || words.count - $0.offset >= maxWords / 2 }
+            .map(\.element.startIndex)
+        // Chinese and Japanese can fill the window without a space; any character may start it there.
+        let starts = wordStarts.isEmpty ? Array(window[...half].indices) : wordStarts
+        let start = starts.map { (hash: anchorHash(window.unicodeScalars[$0...].prefix(24)), index: $0) }
+            .min { $0.hash < $1.hash }?.index
+        return String(window[(start ?? window.startIndex)...])
+    }
+
+    /// FNV-1a. `Hasher` is seeded per launch, which would make the prompt differ between runs.
+    private static func anchorHash(_ scalars: Substring.UnicodeScalarView) -> UInt64 {
+        scalars.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1.value)) &* 0x100_0000_01b3 }
+    }
+
     private static func activeUserName(
         settings: SuggestionSettingsSnapshot
     ) -> String? {
@@ -243,8 +269,7 @@ enum SuggestionRequestFactory {
 
     private static func activeClipboardContext(
         rawContext: String?,
-        settings: SuggestionSettingsSnapshot,
-        prefixText: String
+        settings: SuggestionSettingsSnapshot
     ) -> String? {
         guard settings.isClipboardContextEnabled,
               let rawContext
@@ -269,11 +294,9 @@ enum SuggestionRequestFactory {
             return nil
         }
 
-        let distilled = ClipboardContentDistiller.distill(
-            clipboard: sanitizedContext,
-            prefixText: prefixText
-        )
-        return clippedText(distilled, maxCharacters: maxClipboardContextCharacters)
+        // Not distilled against the live prefix here: the section precedes the typed text in the
+        // prompt, so it must not change while the user types. The caller distills once, when it pins.
+        return clippedText(sanitizedContext, maxCharacters: maxClipboardContextCharacters)
     }
 
     /// Shrinks the visual summary to the 1200 budget with one measurement instead of shaving

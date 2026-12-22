@@ -403,6 +403,24 @@ final class SuggestionInteractionStateAcceptanceGuardTests: XCTestCase {
         XCTAssertGreaterThan(state.materializeContext(from: snapshot).generation, context.generation)
     }
 
+    /// In a long document the captured window slides with every key, so the anchor's front is gone by
+    /// the time the typed letter is published. The wait for that letter must still end.
+    func test_typedLetterPublishedInASlidingWindowEndsTheWait() throws {
+        let state = makeState()
+        let window = String(repeating: "word ", count: 1_000).suffix(FocusedInputSnapshot.textWindowUTF16)
+        let base = GhostypeTestFixtures.focusedInputSnapshot(precedingText: String(window))
+        let session = state.startSession(fullText: "next step", liveContext: state.materializeContext(from: base), latency: 0)
+        _ = try XCTUnwrap(state.advanceIfTypedCharactersMatch("n", expectedSession: session))
+        _ = state.reconcileActiveSession(with: base)
+        XCTAssertTrue(state.isAwaitingPostInsertionSync, "The host has not published the letter yet")
+
+        let published = GhostypeTestFixtures.focusedInputSnapshot(precedingText: window.dropFirst() + "n")
+        _ = state.reconcileActiveSession(with: published)
+
+        XCTAssertNotNil(state.activeSession)
+        XCTAssertFalse(state.isAwaitingPostInsertionSync)
+    }
+
     func test_extendPredictionWithoutAnActiveSessionIsRejected() {
         let state = makeState()
         let orphan = GhostypeTestFixtures.activeSession(fullText: " world")

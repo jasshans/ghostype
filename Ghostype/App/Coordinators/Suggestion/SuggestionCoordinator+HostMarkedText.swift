@@ -40,6 +40,10 @@ extension SuggestionCoordinator {
         if overlayState.isVisible {
             hideOverlay(reason: Self.hostMarkedTextHoldReason)
         }
+        // A ghost already hidden for its caret still owns Tab, but the user now sees the host's text.
+        if interactionState.activeSession != nil {
+            releasePostExhaustionAcceptanceWindow()
+        }
         if interactionState.activeSession == nil {
             switch state {
             case .disabled, .idle:

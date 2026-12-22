@@ -218,7 +218,10 @@ struct FocusSnapshotResolver {
             value: resolvedCandidate.textValue ?? "",
             selection: rawSelection,
             role: resolvedCandidate.role,
-            bundleIdentifier: bundleIdentifier
+            bundleIdentifier: bundleIdentifier,
+            domClassList: resolvedCandidate.vendsDOMAttributes
+                ? AXHelper.stringArrayValue(for: "AXDOMClassList" as CFString, on: resolvedCandidate.element) ?? []
+                : []
         )
         // While the browser's own completion is on screen it is, for Ghostype's purposes, the host's
         // uncommitted text: it occupies the spot a ghost would take and its ink would be read as the
@@ -1696,7 +1699,7 @@ struct FocusSnapshotResolver {
         if safeEnd > safeLocation {
             guard let nativeSelectedText = AXHelper.parameterizedStringValue(
                 for: kAXStringForRangeParameterizedAttribute as CFString,
-                range: NSRange(location: safeLocation, length: safeEnd - safeLocation),
+                range: Self.selectedTextReadRange(from: safeLocation, to: safeEnd),
                 on: element
             ) else {
                 return fullTextSelection()
@@ -1731,6 +1734,12 @@ struct FocusSnapshotResolver {
             ),
             trailingTextUnavailable: trailingText == nil
         )
+    }
+
+    /// The part of a selection whose text is read. A select-all in a long document would otherwise copy
+    /// the whole document on every poll; only its being non-empty and short selections' text matter.
+    nonisolated static func selectedTextReadRange(from start: Int, to end: Int) -> NSRange {
+        NSRange(location: start, length: min(end - start, focusedTextContextWindowUTF16))
     }
 
     /// The selection re-read in the field's value where the host's range text runs its blocks
@@ -1791,11 +1800,16 @@ struct FocusSnapshotResolver {
     /// one typed character, is the browser's suggestion rather than the user's selection (measured
     /// live: every keystroke in the address bar arrived as "text is currently selected"). Any other
     /// selection, and every other host, passes through untouched.
+    ///
+    /// A page's own input has the same role, and there the selection is the user's. Its DOM classes
+    /// tell it apart; the omnibox may vend a class list too, holding its view's name
+    /// (`OmniboxViewViews`). An input without any class cannot be told apart and is still stripped.
     static func strippingChromiumInlineAutocomplete(
         value: String,
         selection: NSRange,
         role: String,
-        bundleIdentifier: String
+        bundleIdentifier: String,
+        domClassList: @autoclosure () -> [String]
     ) -> (String, NSRange) {
         let length = (value as NSString).length
         guard selection.length > 0,
@@ -1804,6 +1818,10 @@ struct FocusSnapshotResolver {
               role == kAXTextFieldRole as String,
               BrowserAppDetector.isChromiumBrowser(bundleIdentifier: bundleIdentifier)
         else {
+            return (value, selection)
+        }
+        let classes = domClassList()
+        guard classes.isEmpty || classes.contains(where: { $0.contains("OmniboxView") }) else {
             return (value, selection)
         }
         let typed = (value as NSString).substring(to: selection.location)

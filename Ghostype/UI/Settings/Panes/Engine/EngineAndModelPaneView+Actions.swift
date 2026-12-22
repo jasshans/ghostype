@@ -46,7 +46,7 @@ extension EngineAndModelPaneView {
                 // Second line of defense behind the disabled menu item: never persist an engine the
                 // Mac cannot run, even if a future picker style ignores `selectionDisabled`.
                 guard isEngineSelectable(engine) else { return }
-                suggestionSettings.selectEngine(engine)
+                suggestionSettings.chooseEngine(engine, localModelFilename: runtimeModel.selectedModelFilename)
             }
         )
     }
@@ -84,7 +84,7 @@ extension EngineAndModelPaneView {
     var endpointModelBinding: Binding<String> {
         Binding(
             get: { suggestionSettings.openAICompatibleModelName },
-            set: { suggestionSettings.setOpenAICompatibleModelName($0) }
+            set: { suggestionSettings.chooseOpenAICompatibleModelName($0) }
         )
     }
 
@@ -201,16 +201,41 @@ extension EngineAndModelPaneView {
         do {
             endpointAPIKeyDraft = try suggestionSettings.openAICompatibleAPIKey() ?? ""
             endpointCredentialError = nil
+            isStoredEndpointAPIKeyUnread = false
         } catch {
             endpointCredentialError = error.localizedDescription
+            isStoredEndpointAPIKeyUnread = true
         }
+    }
+
+    /// Saving an empty key deletes the stored one, so an empty field is saved only when it says that
+    /// the user has no key, never when the stored key could not be read.
+    static func shouldSaveEndpointAPIKey(draft: String, isStoredKeyUnread: Bool) -> Bool {
+        !isStoredKeyUnread || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var shouldSaveEndpointAPIKeyDraft: Bool {
+        Self.shouldSaveEndpointAPIKey(draft: endpointAPIKeyDraft, isStoredKeyUnread: isStoredEndpointAPIKeyUnread)
+    }
+
+    /// Connects without being asked, so it stops at an unreadable key instead of trying without one.
+    func connectEndpointIfIdle(engine: SuggestionEngineKind) {
+        guard engine == .openAICompatible, openAICompatibleConnectionModel.state == .idle else { return }
+        guard shouldSaveEndpointAPIKeyDraft else {
+            openAICompatibleConnectionModel.setFailure(endpointCredentialError ?? "The endpoint API key could not be read.")
+            return
+        }
+        refreshEndpointModels()
     }
 
     func refreshEndpointModels() {
         Task {
             do {
-                try suggestionSettings.saveOpenAICompatibleAPIKey(endpointAPIKeyDraft)
-                endpointCredentialError = nil
+                if shouldSaveEndpointAPIKeyDraft {
+                    try suggestionSettings.saveOpenAICompatibleAPIKey(endpointAPIKeyDraft)
+                    endpointCredentialError = nil
+                    isStoredEndpointAPIKeyUnread = false
+                }
                 let configuration = try suggestionSettings.openAICompatibleConfiguration
                 await openAICompatibleConnectionModel.refresh(
                     configuration: configuration,
@@ -220,7 +245,7 @@ extension EngineAndModelPaneView {
                     currentSelection: suggestionSettings.openAICompatibleModelName,
                     discoveredModels: openAICompatibleConnectionModel.models
                 ), preferredModel != suggestionSettings.openAICompatibleModelName {
-                    suggestionSettings.setOpenAICompatibleModelName(preferredModel)
+                    suggestionSettings.chooseOpenAICompatibleModelName(preferredModel)
                 }
             } catch {
                 endpointCredentialError = error.localizedDescription

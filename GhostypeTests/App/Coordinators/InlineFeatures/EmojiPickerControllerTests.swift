@@ -20,8 +20,12 @@ final class EmojiPickerControllerTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeHarness(precedingText: String = ":smile", isSecure: Bool = false) -> Harness {
-        let harness = Harness(precedingText: precedingText, isSecure: isSecure)
+    private func makeHarness(
+        precedingText: String = ":smile",
+        isSecure: Bool = false,
+        gender: EmojiGender = .neutral
+    ) -> Harness {
+        let harness = Harness(precedingText: precedingText, isSecure: isSecure, gender: gender)
         harnesses.append(harness)
         return harness
     }
@@ -125,6 +129,34 @@ final class EmojiPickerControllerTests: XCTestCase {
         XCTAssertTrue(harness.inserter.calls.isEmpty)
         XCTAssertTrue(harness.usage.recorded.isEmpty)
         XCTAssertFalse(harness.panel.isVisible)
+    }
+
+    /// The closing colon commits without a key press, so near matches must not eat ordinary text.
+    func test_closingColonNeedsAnExactNameOrSynonym() {
+        for (typed, glyph) in [(":smil:", nil), (":smily:", nil), (":happy:", "😄"), (":SMILE:", "😄")] as [(String, String?)] {
+            let harness = makeHarness(precedingText: typed)
+            harness.type(typed)
+            drainInlineFeatureMainQueue()
+
+            XCTAssertEqual(harness.inserter.calls.map(\.text), glyph.map { [$0] } ?? [], typed)
+            XCTAssertEqual(harness.usage.recorded.count, glyph == nil ? 0 : 1, typed)
+        }
+    }
+
+    func test_aNamedGenderWinsOverTheConfiguredOne() {
+        for gender in EmojiGender.allCases {
+            for (typed, glyph) in [(":woman_shrugging:", "🤷‍♀️"), (":man_shrugging:", "🤷‍♂️")] {
+                let harness = makeHarness(precedingText: typed, gender: gender)
+                harness.type(typed)
+                drainInlineFeatureMainQueue()
+                XCTAssertEqual(harness.inserter.calls.map(\.text), [glyph], "\(typed) \(gender)")
+            }
+        }
+        // A neutral name still follows the setting.
+        let harness = makeHarness(precedingText: ":firefighter:", gender: .female)
+        harness.type(":firefighter:")
+        drainInlineFeatureMainQueue()
+        XCTAssertEqual(harness.inserter.calls.map(\.text), ["👩‍🚒"])
     }
 
     func test_panelClickCommitsTheClickedRow() {
@@ -281,6 +313,55 @@ final class EmojiPickerControllerTests: XCTestCase {
         XCTAssertTrue(harness.panel.presentations.isEmpty)
     }
 
+    // MARK: - Word boundary
+
+    /// The machine remembers the last typed letter; a click into another field makes it meaningless.
+    func test_colonOpensInANewFieldButNotMidWord() {
+        let harness = makeHarness(precedingText: "hello")
+        harness.type("hello")
+        harness.controller.observe(InlineFeatureKeys.character(":"))
+        XCTAssertFalse(harness.controller.isCapturing, "Still in the same word")
+
+        harness.type("hello")
+        harness.focus.publish(focusChangeSequence: 2)
+        harness.controller.observe(InlineFeatureKeys.character(":"))
+        XCTAssertTrue(harness.controller.isCapturing)
+    }
+
+    /// An accepted suggestion, a deletion or an arrow leaves the last character unknown.
+    func test_colonAfterANonCharacterKeyReadsTheField() {
+        for (text, opens) in [("note", false), ("note ", true), ("", true), ("nice 😄", true)] {
+            for keyCode in [InlineFeatureKeys.tab, InlineFeatureKeys.backspace, InlineFeatureKeys.left] {
+                let harness = makeHarness(precedingText: text)
+                harness.type("x")
+                harness.controller.observe(InlineFeatureKeys.key(keyCode))
+                harness.controller.observe(InlineFeatureKeys.character(":"))
+                XCTAssertEqual(harness.controller.isCapturing, opens, "\"\(text)\" after key \(keyCode)")
+            }
+        }
+    }
+
+    /// The snapshot still shows the old text right after Return, a commit, or a space.
+    func test_colonOpensWhileTheFieldLagsBehindAKnownBoundary() {
+        let afterReturn = makeHarness(precedingText: "hello")
+        afterReturn.type("hello")
+        afterReturn.controller.observe(InlineFeatureKeys.key(InlineFeatureKeys.returnKey))
+        afterReturn.controller.observe(InlineFeatureKeys.character(":"))
+        XCTAssertTrue(afterReturn.controller.isCapturing)
+
+        let afterCommit = makeHarness()
+        afterCommit.type(":smile")
+        afterCommit.controller.observe(InlineFeatureKeys.character(":"))
+        afterCommit.controller.observe(InlineFeatureKeys.character(":"))
+        XCTAssertTrue(afterCommit.controller.isCapturing)
+
+        let afterSpace = makeHarness()
+        afterSpace.type(":smile")
+        afterSpace.controller.observe(InlineFeatureKeys.character(" "))
+        afterSpace.controller.observe(InlineFeatureKeys.character(":"))
+        XCTAssertTrue(afterSpace.controller.isCapturing)
+    }
+
     // MARK: - Capture lifecycle and gating
 
     func test_bareColonOpensPanelImmediatelyAndNotifiesOnOpenAndTeardownOnly() {
@@ -372,6 +453,8 @@ final class EmojiPickerControllerTests: XCTestCase {
         let usage: UsageRecorder
         let controller: EmojiPickerController
         private let enabledBox: EnabledBox
+        private let typedFieldText: String
+        private let isSecure: Bool
         private(set) var captureStateChanges = 0
 
         /// Read live by the controller's `isEnabled` closure, so flipping it mid-capture is observed
@@ -381,16 +464,23 @@ final class EmojiPickerControllerTests: XCTestCase {
             set { enabledBox.value = newValue }
         }
 
-        init(precedingText: String, isSecure: Bool) {
+        init(precedingText: String, isSecure: Bool, gender: EmojiGender) {
             // Two entries so navigation has somewhere to go: ":smile" ranks the exact alias first
             // and the "smiley" alias prefix second.
             let catalog = EmojiCatalog(entries: [
                 EmojiEntry(glyph: "😄", name: "smiling face", aliases: ["smile"], keywords: []),
-                EmojiEntry(glyph: "😃", name: "grinning face with big eyes", aliases: ["smiley"], keywords: [])
+                EmojiEntry(glyph: "😃", name: "grinning face with big eyes", aliases: ["smiley"], keywords: []),
+                EmojiEntry(glyph: "🤷‍♂️", name: "man shrugging", aliases: ["man_shrugging"], keywords: []),
+                EmojiEntry(glyph: "🤷‍♀️", name: "woman shrugging", aliases: ["woman_shrugging"], keywords: []),
+                EmojiEntry(glyph: "🧑‍🚒", name: "firefighter", aliases: ["firefighter"], keywords: []),
+                EmojiEntry(glyph: "👩‍🚒", name: "woman firefighter", aliases: ["woman_firefighter"], keywords: [])
             ])
             // Built as locals first: the controller's closures capture these objects rather than
             // `self`, which is not usable until every stored property is initialized.
-            let focus = InlineFeatureFocusStub(precedingText: precedingText, isSecure: isSecure)
+            // The field starts empty; `type` publishes `precedingText`, as the field does after the keys.
+            typedFieldText = precedingText
+            self.isSecure = isSecure
+            let focus = InlineFeatureFocusStub(isSecure: isSecure)
             let monitor = InlineFeatureInputMonitorStub()
             let inserter = InlineFeatureRecordingInserter()
             let panel = InlineFeatureEmojiPanelStub()
@@ -409,7 +499,7 @@ final class EmojiPickerControllerTests: XCTestCase {
                 inputMonitor: monitor,
                 inserter: inserter,
                 isEnabled: { enabledBox.value },
-                emojiPreferences: { EmojiVariantPreferences(skinTone: .neutral, gender: .neutral) },
+                emojiPreferences: { EmojiVariantPreferences(skinTone: .neutral, gender: gender) },
                 emojiUsage: { usage.snapshot },
                 recordEmojiUsage: { usage.recorded.append($0) }
             )
@@ -421,6 +511,7 @@ final class EmojiPickerControllerTests: XCTestCase {
             for character in text {
                 controller.observe(InlineFeatureKeys.character(character))
             }
+            focus.publish(precedingText: typedFieldText, isSecure: isSecure, focusChangeSequence: 1)
         }
     }
 }

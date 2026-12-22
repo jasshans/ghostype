@@ -21,7 +21,6 @@ struct MenuBarView: View {
     let permissionGuidanceController: PermissionGuidanceController
     @ObservedObject var suggestionSettings: SuggestionSettingsModel
     @ObservedObject var foundationModelAvailabilityService: FoundationModelAvailabilityService
-    @ObservedObject var powerSourceMonitor: PowerSourceMonitor
     let appUpdateManager: AppUpdateManager
     let onOpenSettings: () -> Void
     let onReportFeedback: () -> Void
@@ -395,25 +394,7 @@ struct MenuBarView: View {
             set: { engine in
                 // Never persist an engine this Mac cannot run, as a guard behind the disabled item.
                 guard isEngineSelectable(engine) else { return }
-                // With power-based switching on, the active engine is owned by the current power
-                // source's profile. Editing it here writes that profile (battery vs. plugged-in)
-                // instead of `selectedEngine`, which the switcher would otherwise revert. The profile
-                // carries engine + model, so an Apple Intelligence pick drops the model and an Open
-                // Source pick keeps the currently selected one.
-                guard suggestionSettings.isPowerBasedModelSwitchingEnabled else {
-                    suggestionSettings.selectEngine(engine)
-                    return
-                }
-                let profile: PowerProfile
-                switch engine {
-                case .appleIntelligence:
-                    profile = .appleIntelligence
-                case .llamaOpenSource:
-                    profile = .llama(filename: runtimeModel.selectedModelFilename ?? "")
-                case .openAICompatible:
-                    profile = .openAICompatible(modelName: suggestionSettings.openAICompatibleModelName)
-                }
-                applyProfileForCurrentPowerSource(profile)
+                suggestionSettings.chooseEngine(engine, localModelFilename: runtimeModel.selectedModelFilename)
             }
         )
     }
@@ -470,21 +451,9 @@ struct MenuBarView: View {
                     }
                     return
                 }
-                applyProfileForCurrentPowerSource(.llama(filename: filename))
+                suggestionSettings.setCurrentPowerProfile(.llama(filename: filename))
             }
         )
-    }
-
-    /// Writes a profile into whichever per-power-source slot is currently active, so a menu-bar edit
-    /// updates the battery profile while on battery and the plugged-in profile while charging. The
-    /// power-source observer then applies it to the runtime, so no direct `selectModel`/`selectEngine`
-    /// call is needed here.
-    private func applyProfileForCurrentPowerSource(_ profile: PowerProfile) {
-        if powerSourceMonitor.isPluggedIn {
-            suggestionSettings.setPluggedInProfile(profile)
-        } else {
-            suggestionSettings.setBatteryProfile(profile)
-        }
     }
 
     private var runtimePickerDisabled: Bool {
