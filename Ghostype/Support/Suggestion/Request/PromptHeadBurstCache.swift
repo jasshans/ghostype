@@ -22,10 +22,8 @@ struct PromptHeadBurstCache: Sendable {
         let vocabulary: [String]
     }
 
-    /// How long a burst lasts without typing before the head is refreshed. It has to outlast a pause
-    /// to think: a new head re-reads everything after it (the whole prompt on a hybrid model, 1-2 s),
-    /// and that wait lands on the first key after the pause.
-    static let defaultBurstWindow: TimeInterval = 30
+    /// How long a burst lasts without typing before the head is refreshed.
+    static let defaultBurstWindow: TimeInterval = 2.0
 
     private struct Entry: Sendable {
         let head: Head
