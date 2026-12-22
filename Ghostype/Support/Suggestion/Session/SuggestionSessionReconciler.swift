@@ -42,7 +42,9 @@ enum SuggestionSessionReconciler {
         // User-authored input is allowed to cross the visible offer's boundary. Unlike Tab, typing
         // those characters does not accept anything unseen; it confirms more of the prediction and
         // should keep the following words ready instead of throwing away the session.
-        guard session.predictedRemainingText.hasPrefix(typedCharacters) else {
+        // The ghost carries smart quotes while the key event carries the straight character, so
+        // compare under the same one-to-one fold reconciliation uses (count-preserving).
+        guard Self.hostNormalized(session.predictedRemainingText).hasPrefix(Self.hostNormalized(typedCharacters)) else {
             return nil
         }
 

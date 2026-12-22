@@ -1070,7 +1070,9 @@ extension SuggestionCoordinator {
     /// so this is a pure re-presentation of already-predicted text. Returns false when there
     /// is no session or no alternative left, in which case the key falls through untouched.
     func cycleToNextAlternative() -> Bool {
-        guard let session = interactionState.activeSession, !session.alternatives.isEmpty else { return false }
+        // Alternatives re-anchor at `baseContext`, so they only apply before any part is accepted.
+        guard let session = interactionState.activeSession, !session.alternatives.isEmpty,
+              session.consumedCharacterCount == 0 else { return false }
         let next = session.alternatives[0]
         let rest = Array(session.alternatives.dropFirst()) + [session.fullText]
         let liveContext = session.baseContext

@@ -157,9 +157,9 @@ final class TypingHistoryStore: ObservableObject, SuggestionHistoryProviding {
         }
         let storedUsing = userDefaults.object(forKey: DefaultsKey.isUsingHistory) as? Bool
         let storedRecording = userDefaults.object(forKey: DefaultsKey.isRecording) as? Bool
-        // Old defaults were (false, false). If that's what's stored (or nothing is stored),
-        // the user never chose — clear the keys so the new defaults apply.
-        if (storedUsing ?? false) == false, (storedRecording ?? false) == false {
+        // Only the Settings toggles write these keys, so a stored value is an explicit choice,
+        // including an explicit "off": only an install with neither key adopts the new defaults.
+        if storedUsing == nil, storedRecording == nil {
             userDefaults.removeObject(forKey: DefaultsKey.isUsingHistory)
             userDefaults.removeObject(forKey: DefaultsKey.isRecording)
         }

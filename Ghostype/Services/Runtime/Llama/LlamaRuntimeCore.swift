@@ -28,6 +28,10 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     private var preparedRuntime: PreparedLlamaRuntime?
 
     private let autocompleteLock = NSLock()
+    /// Serializes model load and unload: the manager cannot cancel a synchronous load, so a stop
+    /// or model switch during one would otherwise unload (or load) on the same native engine at
+    /// once. Recursive because `prepare` shuts the previous model down itself.
+    private let modelLifecycleLock = NSRecursiveLock()
     private var autocompleteSequenceID: Int32 = -1
     /// Describes the last successfully decoded prompt, not the current end of native KV. Sampling
     /// may leave a generated tail after this prefix; obtainAutocompleteSequence must restore the
@@ -47,9 +51,11 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     /// under the same lock when a new model loads.
     private var lastTokenizedPrompt: String?
     private var lastTokenizedTokens: [Int32] = []
-    /// BOS-style tokens the current model's tokenizer prepends; nil until measured. Cleared with
-    /// the tokenization memo when a new model loads.
+    /// BOS-style tokens the current model's tokenizer prepends, -1 when tail retokenization is unsafe
+    /// for it; nil until measured. Cleared with the tokenization memo when a new model loads.
     private var cachedLeadingSpecialTokens: Int?
+    /// See `modelUsesPartialCheckpoint`; nil until read, cleared when a new model loads.
+    private var cachedUsesPartialCheckpoint: Bool?
     /// Snapshots of recently left prompts ("Remember recent fields" in Speed). Guarded by
     /// `autocompleteLock`; emptied on model unload because a snapshot only fits its own model.
     private var parkedPrompts = ParkedPromptStore()
@@ -85,6 +91,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         resolvedRuntime: ResolvedLlamaRuntime,
         configuration: LlamaRuntimeConfiguration
     ) throws -> PreparedLlamaRuntime {
+        modelLifecycleLock.lock()
+        defer { modelLifecycleLock.unlock() }
         if let preparedRuntime,
            preparedRuntime.resolvedRuntime.modelFileURL == resolvedRuntime.modelFileURL {
             return preparedRuntime
@@ -140,6 +148,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         lastTokenizedPrompt = nil
         lastTokenizedTokens = []
         cachedLeadingSpecialTokens = nil
+        cachedUsesPartialCheckpoint = nil
         autocompleteLock.unlock()
         self.preparedRuntime = result
         loggedTrimRejectionForCurrentModel = false
@@ -635,6 +644,13 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     /// with `engine.unloadModel()` so the caller (typically `applicationWillTerminate`) does not
     /// hang the main thread on a runaway generation. A nil timeout waits indefinitely.
     func shutdown(timeoutSeconds: TimeInterval? = nil) {
+        // The bounded (termination) path must not hang on a load in flight; it gives up instead.
+        if let timeoutSeconds {
+            guard modelLifecycleLock.lock(before: Date(timeIntervalSinceNow: timeoutSeconds)) else { return }
+        } else {
+            modelLifecycleLock.lock()
+        }
+        defer { modelLifecycleLock.unlock() }
         GhostypeLogger.runtime.info(
             "Runtime shutdown requested",
             metadata: [
@@ -799,6 +815,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         let promptTokens = autocompletePromptTokens
         guard autocompleteSequenceID >= 0,
               promptTokens.count >= ParkedPromptStore.minimumUsefulPrefixTokens,
+              // Snapshots are unsupported there, so the restore-and-replay trim would be wasted.
+              !modelUsesPartialCheckpoint(autocompleteSequenceID),
               // Drops the generated tail so the snapshot holds exactly the described prompt.
               engine.trimKV(autocompleteSequenceID, Int32(promptTokens.count)) else { return }
         let size = engine.sequenceSnapshotSize(autocompleteSequenceID)
@@ -876,7 +894,10 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     private func reseedUnchangedPrompt(preparation: PreparedPrompt, options: LlamaGenerationOptions) throws -> Int32? {
         let sequenceID = autocompleteSequenceID
         let promptTokens = preparation.promptTokens
-        guard promptTokens.count > 1, engine.trimKV(sequenceID, Int32(promptTokens.count)) else { return nil }
+        // Hybrid/recurrent models can't reseed, and their trimKV is a checkpoint restore plus a replay:
+        // trimming first would add a forward pass to every keystroke instead of saving one.
+        guard promptTokens.count > 1, !modelUsesPartialCheckpoint(sequenceID),
+              engine.trimKV(sequenceID, Int32(promptTokens.count)) else { return nil }
         engine.setForceWordContinuation(sequenceID, preparation.healingPrefix.isEmpty && options.forceWordContinuation)
         setCompletionPrefix(preparation.healingPrefix, sequenceID: sequenceID)
         engine.setComputeLogprob(sequenceID, options.confidenceFloor > -.infinity)
@@ -1007,8 +1028,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     /// Keeps the previous prompt's tokens up to a safe line-break boundary before the first changed
     /// byte and tokenizes only the rest (`PromptTailRetokenization`). Nil means tokenize it all.
     private func tailRetokenized(_ text: String) -> [Int32]? {
-        guard let previous = lastTokenizedPrompt, !lastTokenizedTokens.isEmpty else { return nil }
-        let leading = leadingSpecialTokenCount()
+        guard let previous = lastTokenizedPrompt, !lastTokenizedTokens.isEmpty,
+              let leading = tailRetokenizationLeadingTokens() else { return nil }
         let newBytes = Array(text.utf8)
         guard let plan = PromptTailRetokenization.plan(
             previousBytes: Array(previous.utf8),
@@ -1033,13 +1054,28 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         return tokens
     }
 
-    /// Tokens the tokenizer prepends to every text (BOS), measured once per model on a probe.
-    private func leadingSpecialTokenCount() -> Int {
-        if let cachedLeadingSpecialTokens { return cachedLeadingSpecialTokens }
+    /// Whether the loaded model keeps prompt state through partial checkpoints (hybrid/recurrent),
+    /// read once per model from a live sequence.
+    private func modelUsesPartialCheckpoint(_ sequenceID: Int32) -> Bool {
+        if let cachedUsesPartialCheckpoint { return cachedUsesPartialCheckpoint }
+        let uses = engine.getCacheDiagnostics(sequenceID).uses_partial_checkpoint
+        cachedUsesPartialCheckpoint = uses
+        return uses
+    }
+
+    /// Tokens the tokenizer prepends to every text (BOS), measured once per model, or nil when the
+    /// model's tokenizer reads a text's start differently from the same text after a line break
+    /// (SentencePiece models that add a leading space, e.g. Llama 2 or Mistral from Hugging Face).
+    private func tailRetokenizationLeadingTokens() -> Int? {
+        if let cachedLeadingSpecialTokens { return cachedLeadingSpecialTokens >= 0 ? cachedLeadingSpecialTokens : nil }
         let probe = Array(engine.tokenize("a", 1))
-        let count = probe.prefix { engine.tokenPiece($0).size() == 0 }.count
-        cachedLeadingSpecialTokens = count
-        return count
+        let leading = probe.prefix { engine.tokenPiece($0).size() == 0 }.count
+        let whole = Array(engine.tokenize("a\nb c", 5))
+        let head = Array(engine.tokenize("a\n", 2))
+        let tail = Array(engine.tokenize("b c", 3).dropFirst(leading))
+        let safe = whole == head + tail
+        cachedLeadingSpecialTokens = safe ? leading : -1
+        return safe ? leading : nil
     }
 
     private func setCompletionPrefix(_ bytes: [UInt8], sequenceID: Int32) {
