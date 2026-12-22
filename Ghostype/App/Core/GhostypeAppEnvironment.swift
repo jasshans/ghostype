@@ -82,9 +82,6 @@ final class GhostypeAppEnvironment {
             suppressionController: suppressionController
         )
         let calendarAccessibilityCaptureGuard = CalendarAccessibilityCaptureGuard()
-        inputMonitor.onPointerDown = { [weak calendarAccessibilityCaptureGuard] point in
-            calendarAccessibilityCaptureGuard?.handlePointerDown(atAccessibilityPoint: point)
-        }
         inputMonitor.globalToggleKeyCodeProvider = { suggestionSettings.globalToggleKeyCode }
         inputMonitor.globalToggleKeyModifiersProvider = { suggestionSettings.globalToggleKeyModifiers }
         inputMonitor.onGlobalToggleHotkey = { [weak suggestionSettings] in
@@ -112,6 +109,12 @@ final class GhostypeAppEnvironment {
                 )
             }
         )
+        // A click can move typing into a field even when Chromium keeps the same focused wrapper,
+        // so it also drops the resolver's "this page focus has no editable" memory.
+        inputMonitor.onPointerDown = { [weak calendarAccessibilityCaptureGuard, weak focusModel] point in
+            calendarAccessibilityCaptureGuard?.handlePointerDown(atAccessibilityPoint: point)
+            focusModel?.forgetUnsupportedFocus()
+        }
         // The snapshot is poll-based, so after a fast app switch the closure may briefly
         // evaluate against the previous app's identity until the next AX poll fires. This
         // is the same race the downstream evaluator already has — not a new regression.
@@ -489,6 +492,8 @@ final class GhostypeAppEnvironment {
         // crosses the unbound/bound boundary or when the key code itself changes.
         suggestionSettings.$globalToggleKeyCode
             .removeDuplicates()
+            // `@Published` emits in willSet; deliver after the store so the handler reads the new value.
+            .receive(on: DispatchQueue.main)
             .sink { [weak inputMonitor] _ in
                 inputMonitor?.refreshToggleTap()
             }

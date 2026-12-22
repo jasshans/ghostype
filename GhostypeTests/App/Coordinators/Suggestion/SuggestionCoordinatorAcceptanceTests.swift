@@ -182,6 +182,22 @@ final class SuggestionCoordinatorAcceptanceTests: SuggestionCoordinatorRigTestCa
         )
     }
 
+    func test_rapidSecondTabKeepsTheSpaceWhenTheSnapshotStillEndsInTheOldSpace() {
+        // Regression: the field holds "I think " and the ghost "we should go". The first Tab types
+        // "we"; before the host publishes it, the snapshot still ends in a space, which used to make
+        // the second Tab drop the leading space of " should" and glue "weshould".
+        let rig = retained(makeCoordinatorRig(
+            snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "I think ")
+        ))
+        startVisibleSession(in: rig, fullText: "we should go")
+        rig.overlayController.defersPresentations = true
+
+        XCTAssertTrue(rig.coordinator.acceptCurrentSuggestion())
+        XCTAssertTrue(rig.coordinator.acceptCurrentSuggestion())
+
+        XCTAssertEqual(rig.inserter.insertedChunks, ["we", " should"])
+    }
+
     func test_heldPresentLandingKeepsTheRemainingTailAcceptable() {
         let rig = retained(makeCoordinatorRig())
         startVisibleSession(in: rig, fullText: " hello world again")

@@ -25,6 +25,13 @@ final class UnsupportedFocusThrottleTests: XCTestCase {
         XCTAssertNil(throttle.cachedUnsupportedReason(elementIdentifier: "page", focusChangeSequence: 2, now: 10.1))
     }
 
+    func test_invalidateForgetsTheMiss() {
+        let throttle = UnsupportedFocusThrottle()
+        recordSlowMiss(throttle)
+        throttle.invalidate()
+        XCTAssertNil(throttle.cachedUnsupportedReason(elementIdentifier: "page", focusChangeSequence: 1, now: 10.1))
+    }
+
     func test_cheapMissAndFoundFieldAreNotRemembered() {
         let throttle = UnsupportedFocusThrottle()
         throttle.record(elementIdentifier: "page", focusChangeSequence: 1, unsupportedReason: "Missing text value.",
