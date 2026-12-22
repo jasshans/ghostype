@@ -64,6 +64,8 @@ extension EngineAndModelPaneView {
                     if !endpointAPIKeyDraft.isEmpty {
                         Button("Clear") {
                             endpointAPIKeyDraft = ""
+                            // The field never showed the stored key, so this clears only what was typed.
+                            guard !isStoredEndpointAPIKeyUnread else { return }
                             do {
                                 try suggestionSettings.saveOpenAICompatibleAPIKey(nil)
                                 endpointCredentialError = nil
@@ -103,7 +105,7 @@ extension EngineAndModelPaneView {
                     Menu {
                         ForEach(openAICompatibleConnectionModel.models) { model in
                             Button(model.id) {
-                                suggestionSettings.setOpenAICompatibleModelName(model.id)
+                                suggestionSettings.chooseOpenAICompatibleModelName(model.id)
                             }
                         }
                     } label: {

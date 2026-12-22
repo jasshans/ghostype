@@ -76,8 +76,12 @@ enum PromptSectionBudget {
     /// (via `estimate`) instead of characters, so a base model's real context window is respected more
     /// faithfully than a flat chars-per-token ratio — which matters most for code or non-Latin text,
     /// where that ratio is far from four. Each section's intrinsic `minChars`/`maxChars` still bound
-    /// the content itself; the per-section token cap is converted to a character cap using that
-    /// content's own character-per-token density, so the character-based `truncate` is reused as is.
+    /// the content itself; the per-section token cap is converted to a character cap, so the
+    /// character-based `truncate` is reused as is.
+    ///
+    /// Cuts are stepped, because the runtime re-reads everything after the first changed byte of the
+    /// prompt: the caret prefix grows with every key, and a cut that followed it exactly would move
+    /// with every key too.
     static func allocate(
         _ sections: [PromptSection],
         totalTokens: Int,
@@ -92,12 +96,18 @@ enum PromptSectionBudget {
         }
 
         var kept: [Int: PromptSection] = [:]
-        for (index, section) in fillOrder {
+        // What rounding the caret prefix up to a whole step would add; only cut sections pay it.
+        var cutReserve = 0
+        for (index, original) in fillOrder {
             guard remainingTokens > 0 else { break }
-            let contentTokens = max(1, estimate(section.content))
-            let charsPerToken = Double(section.content.count) / Double(contentTokens)
-            let remainingChars = Int((Double(remainingTokens) * charsPerToken).rounded(.down))
-            let cap = min(section.maxChars, section.content.count, remainingChars)
+            let section = original.truncation == .preserveEnd
+                ? droppingLeadingSteps(of: original, tokens: remainingTokens, estimate: estimate)
+                : original
+            let fullCap = min(section.maxChars, section.content.count)
+            let isCut = estimate(truncate(section.content, toChars: fullCap, mode: section.truncation)) > remainingTokens
+            let cap = isCut
+                ? characterCap(for: section, atMost: fullCap, tokens: remainingTokens - cutReserve, estimate: estimate)
+                : fullCap
             if cap < section.minChars {
                 continue
             }
@@ -108,13 +118,48 @@ enum PromptSectionBudget {
             var copy = section
             copy.content = truncated
             kept[index] = copy
-            // Clamp: a truncated slice can be token-denser than the section average, so deducting its
-            // estimate could drive `remainingTokens` negative and wrongly drop the next section even
-            // when it would fit. Floor at zero so over-deduction never reads as a hard stop.
-            remainingTokens = max(0, remainingTokens - estimate(truncated))
+            let usedTokens = estimate(truncated)
+            remainingTokens -= usedTokens
+            if section.truncation == .preserveEnd {
+                cutReserve = (cutStepTokens - usedTokens % cutStepTokens) % cutStepTokens
+            } else if isCut {
+                // A section was cut to the budget, so the rest is the reserve. Handing it to later
+                // sections would make them come and go as the prefix grows.
+                break
+            }
         }
 
         return sections.indices.compactMap { kept[$0] }
+    }
+
+    /// The most characters, up to `limit`, whose estimate stays within `tokens`. Approached from
+    /// above by the slice's own density, so it can stop a little short but never goes over.
+    private static func characterCap(
+        for section: PromptSection, atMost limit: Int, tokens: Int, estimate: (String) -> Int
+    ) -> Int {
+        var cap = limit
+        while cap > 0 {
+            let cost = estimate(truncate(section.content, toChars: cap, mode: section.truncation))
+            guard cost > max(0, tokens) else { return cap }
+            cap = min(cap - 1, cap * max(0, tokens) / cost)
+        }
+        return 0
+    }
+
+    /// Same step as `PromptTokenWindow.trim`, the runtime's own last-resort cut.
+    private static let cutStepTokens = 128
+
+    /// Shortens text that is kept by its end in whole steps, so its start stays put while text is
+    /// appended. Half the budget in characters leaves room even where every character is a token.
+    private static func droppingLeadingSteps(
+        of section: PromptSection, tokens: Int, estimate: (String) -> Int
+    ) -> PromptSection {
+        let step = max(1, tokens / 2)
+        var section = section
+        while section.content.count > step, estimate(section.content) > tokens {
+            section.content.removeFirst(step)
+        }
+        return section
     }
 
     private static func allocatedContent(for section: PromptSection, characterCap: Int) -> String {

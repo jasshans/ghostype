@@ -302,15 +302,10 @@ struct ScreenTextExtractor: ScreenTextExtracting {
                 // Keep each line's confidence (from its top candidate) so the hygiene pass can drop
                 // the recognizer's weakest guesses; the joined `text` below is for logging and the
                 // window-title fallback only.
-                return (request.results ?? [])
-                    .sorted {
-                        if Swift.abs($0.boundingBox.minY - $1.boundingBox.minY) > 0.02 {
-                            return $0.boundingBox.minY > $1.boundingBox.minY
-                        }
-
-                        return $0.boundingBox.minX < $1.boundingBox.minX
-                    }
-                    .compactMap { observation -> OCRTextHygiene.OCRLine? in
+                let observations = request.results ?? []
+                return Self.readingOrder(of: observations.map(\.boundingBox))
+                    .compactMap { index -> OCRTextHygiene.OCRLine? in
+                        let observation = observations[index]
                         guard let candidate = observation.topCandidates(1).first else { return nil }
                         let trimmed = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return nil }
@@ -345,6 +340,22 @@ struct ScreenTextExtractor: ScreenTextExtracting {
                 "chars=\(cappedText.count) preview=\(preview(cappedText))"
         )
         return ExtractedScreenText(text: cappedText, lineCount: recognizedLines.count, lines: recognizedLines)
+    }
+
+    /// Indices of `boxes` (Vision coordinates, y up) in reading order: rows from top to bottom, each row
+    /// left to right. Boxes share a row when their centres differ by at most half the smaller height;
+    /// a tolerance relative to the image swapped neighbouring lines in tall windows.
+    nonisolated static func readingOrder(of boxes: [CGRect]) -> [Int] {
+        var rows: [[Int]] = []
+        for index in boxes.indices.sorted(by: { boxes[$0].midY > boxes[$1].midY }) {
+            if let first = rows.last?.first,
+               boxes[first].midY - boxes[index].midY <= min(boxes[first].height, boxes[index].height) / 2 {
+                rows[rows.count - 1].append(index)
+            } else {
+                rows.append([index])
+            }
+        }
+        return rows.flatMap { row in row.sorted { boxes[$0].minX < boxes[$1].minX } }
     }
 
     private static func elapsedMilliseconds(since startedAt: Date) -> Int {

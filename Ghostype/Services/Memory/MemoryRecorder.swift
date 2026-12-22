@@ -141,7 +141,8 @@ final class MemoryRecorder: ObservableObject, SuggestionMemoryRecording {
     }
 
     private func record(kind: MemoryEventKind, text: String, bundleIdentifier: String, isSecure: Bool) {
-        guard isEnabled, !isSecure, isAvailable else { return }
+        // Ghostype's only text field is the Context pane's live preview, which promises nothing is saved.
+        guard isEnabled, !isSecure, isAvailable, bundleIdentifier != Bundle.main.bundleIdentifier else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         pending.append(MemoryEvent(

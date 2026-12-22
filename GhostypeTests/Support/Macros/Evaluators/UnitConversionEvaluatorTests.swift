@@ -3,7 +3,8 @@ import XCTest
 
 /// Tests for the offline physical-unit conversion macros (`/10km->mi`, `/100 f to c`).
 ///
-/// Results are formatted as an integer when exact, otherwise to four significant digits, and are
+/// Results are formatted as an integer when exact, otherwise to four significant digits
+/// (two decimals from 1,000 on), and are
 /// labelled with the target token exactly as the user typed it (lowercased). Cross-quantity requests
 /// must return nil so the currency family gets the same `->` string next.
 final class UnitConversionEvaluatorTests: XCTestCase {
@@ -26,6 +27,12 @@ final class UnitConversionEvaluatorTests: XCTestCase {
         for (query, expected) in cases {
             XCTAssertEqual(sut.evaluate(query)?.insertionText, expected, query)
         }
+    }
+
+    func test_largeResultsStayReadableInsteadOfScientific() {
+        XCTAssertEqual(sut.evaluate("10km->ft")?.insertionText, "32808.4 ft")
+        XCTAssertEqual(sut.evaluate("9999.96m->m")?.insertionText, "9999.96 m")
+        XCTAssertEqual(sut.evaluate("1000000000mi->mm")?.insertionText, "1609344000000000 mm")
     }
 
     func test_previewMatchesInsertion() {

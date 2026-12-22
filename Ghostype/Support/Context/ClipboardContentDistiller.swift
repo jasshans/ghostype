@@ -13,8 +13,11 @@ enum ClipboardContentDistiller {
     /// - Longer clipboard keeps only lines whose tokens overlap with `prefixText`.
     /// - If no individual line overlaps, the first 300 characters are returned as a head fallback.
     static func distill(clipboard: String, prefixText: String) -> String {
-        let lines = clipboard.components(separatedBy: "\n")
-        guard lines.count > compactLineThreshold else { return clipboard }
+        let lines = clipboard.components(separatedBy: .newlines)
+        // The caller passes raw text: blank and divider lines, which sanitizing drops, do not count.
+        guard lines.filter(PromptContextSanitizer.containsAlphanumericSignal).count > compactLineThreshold else {
+            return clipboard
+        }
 
         let prefixTokens = PromptContextSanitizer.significantTokens(from: prefixText)
         guard !prefixTokens.isEmpty else { return clipboard }
@@ -29,5 +32,20 @@ enum ClipboardContentDistiller {
         }
 
         return relevantLines.joined(separator: "\n")
+    }
+
+    /// `distilled` plus the lines of `clipboard` that have become relevant since. Existing lines stay
+    /// in place, and the word being typed does not count yet ("the" may become "Theo"), so the prompt
+    /// only changes when a line is really added.
+    static func addingRelevantLines(of clipboard: String, to distilled: String, prefixText: String) -> String {
+        guard distilled != clipboard else { return distilled }
+        let finishedWords = String(prefixText.reversed().drop(while: { $0.isLetter || $0.isNumber }).reversed())
+        let prefixTokens = PromptContextSanitizer.significantTokens(from: finishedWords)
+        let present = Set(distilled.components(separatedBy: .newlines))
+        let added = clipboard.components(separatedBy: .newlines).filter { line in
+            !present.contains(line)
+                && !PromptContextSanitizer.significantTokens(from: line).isDisjoint(with: prefixTokens)
+        }
+        return ([distilled] + added).joined(separator: "\n")
     }
 }

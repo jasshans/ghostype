@@ -534,6 +534,8 @@ final class GhostypeAppEnvironment {
     /// current), so the redundant values `@Published` replays on subscription are harmless.
     /// Extracted from `init` to keep the initializer's complexity bounded.
     private func observePowerSourceProfileSwitching() {
+        suggestionSettings.isPluggedIn = { [powerSourceMonitor] in powerSourceMonitor.isPluggedIn }
+
         let triggers: [AnyPublisher<Void, Never>] = [
             powerSourceMonitor.$isPluggedIn.map { _ in () }.eraseToAnyPublisher(),
             suggestionSettings.$isPowerBasedModelSwitchingEnabled.map { _ in () }.eraseToAnyPublisher(),

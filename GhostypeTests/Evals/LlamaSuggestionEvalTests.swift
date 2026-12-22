@@ -195,7 +195,12 @@ final class LlamaSuggestionEvalTests: XCTestCase {
             context: context,
             settings: settings,
             configuration: LlamaEvalRuntime.configuration,
-            clipboardContext: evalCase.clipboardContext,
+            // The coordinator distills the clipboard before it builds a request.
+            clipboardContext: evalCase.clipboardContext.map {
+                ClipboardContentDistiller.distill(clipboard: $0, prefixText: SuggestionRequestFactory.truncatedPromptPrefix(
+                    from: context.precedingText, configuration: LlamaEvalRuntime.configuration
+                ))
+            },
             visualContextSummary: evalCase.visualContextSummary
         ).request
 

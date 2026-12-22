@@ -17,17 +17,19 @@ enum EmojiVariantResolver {
     // MARK: - Gender
 
     /// Collapses neutral/man/woman variants of one concept (e.g. `firefighter` / `man_firefighter` /
-    /// `woman_firefighter`) down to the preferred gender, falling back to neutral then to whatever is
-    /// present. Concepts that appear with a single variant are not a gendered family and pass through.
+    /// `woman_firefighter`) down to the preferred gender, falling back to neutral then to the
+    /// highest-ranked one present. Concepts that appear with a single variant are not a gendered family and pass through.
     private static func applyGender(_ matches: [EmojiMatch], gender: EmojiGender) -> [EmojiMatch] {
         var orderedConcepts: [String] = []
         var variantsByConcept: [String: [EmojiGender: EmojiMatch]] = [:]
+        var firstByConcept: [String: EmojiMatch] = [:]
 
         for match in matches {
             let (variantGender, concept) = genderVariant(of: match)
             if variantsByConcept[concept] == nil {
                 orderedConcepts.append(concept)
                 variantsByConcept[concept] = [:]
+                firstByConcept[concept] = match
             }
             // Keep the first (highest-ranked) match seen for each gender of a concept.
             if variantsByConcept[concept]?[variantGender] == nil {
@@ -37,8 +39,7 @@ enum EmojiVariantResolver {
 
         return orderedConcepts.compactMap { concept in
             guard let variants = variantsByConcept[concept] else { return nil }
-            if variants.count == 1 { return variants.values.first }
-            return variants[gender] ?? variants[.neutral] ?? variants.values.first
+            return variants[gender] ?? variants[.neutral] ?? firstByConcept[concept]
         }
     }
 

@@ -107,6 +107,13 @@ final class EmojiVariantResolverTests: XCTestCase {
         )
     }
 
+    func test_gender_fallsBackToTheHighestRankedWhenNoNeutralExists() {
+        let woman = match(glyph: "\u{1F937}\u{200D}\u{2640}", name: "woman shrugging", aliases: ["woman_shrugging"])
+        let man = match(glyph: "\u{1F937}\u{200D}\u{2642}", name: "man shrugging", aliases: ["man_shrugging"])
+        XCTAssertEqual(EmojiVariantResolver.resolve([woman, man], preferences: prefs()), [woman])
+        XCTAssertEqual(EmojiVariantResolver.resolve([man, woman], preferences: prefs()), [man])
+    }
+
     func test_gender_singleGenderedVariantPassesThrough() {
         // With only one member of a family present there is nothing to collapse, so a female
         // preference still shows the lone male variant rather than dropping it.

@@ -93,6 +93,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     ) throws -> PreparedLlamaRuntime {
         modelLifecycleLock.lock()
         defer { modelLifecycleLock.unlock() }
+        // The lock can be held for a whole load: a model the user moved past meanwhile is not loaded.
+        try Task.checkCancellation()
         if let preparedRuntime,
            preparedRuntime.resolvedRuntime.modelFileURL == resolvedRuntime.modelFileURL {
             return preparedRuntime

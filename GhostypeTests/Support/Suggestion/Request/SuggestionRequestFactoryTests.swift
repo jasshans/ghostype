@@ -798,4 +798,50 @@ final class SuggestionRequestFactoryTests: XCTestCase {
         XCTAssertEqual(SuggestionRequestFactory.droppedCount(total: 151, cap: 100, stable: true), 100)
         XCTAssertEqual(SuggestionRequestFactory.droppedCount(total: 151, cap: 100, stable: false), 51)
     }
+
+    /// Past the capture limit the text before the caret is a window that loses one unit off its front
+    /// per key. The prompt start must not slide with it: 1,000 typed characters may move it a few
+    /// times, and the result stays within the character and word caps.
+    func test_stablePrefixWindow_holdsWhileTheCaptureWindowSlides() {
+        var configuration = SuggestionConfiguration.standard
+        configuration.stablePrefixWindow = true
+        let limit = FocusedInputSnapshot.textWindowUTF16
+        let words = (0..<1_200).map { "w\($0 * 7_919 % 10_007)" }.joined(separator: " ")
+        let unspaced = String(String.UnicodeScalarView((0..<limit + 1_000).compactMap { Unicode.Scalar(0x4E00 + $0 * 7_919 % 10_007) }))
+        for document in [words, unspaced] {
+            XCTAssertGreaterThanOrEqual(document.utf16.count, limit + 1_000)
+            let characters = Array(document)
+            var previous = ""
+            var moves = 0
+            for end in limit...(limit + 999) {
+                let prefix = SuggestionRequestFactory.truncatedPromptPrefix(
+                    from: String(characters[(end - limit)..<end]), configuration: configuration
+                )
+                XCTAssertEqual(prefix.last, characters[end - 1])
+                XCTAssertLessThanOrEqual(prefix.count, configuration.maxPrefixCharacters)
+                XCTAssertLessThanOrEqual(prefix.split(separator: " ").count, configuration.maxPrefixWords)
+                XCTAssertGreaterThanOrEqual(prefix.count, configuration.maxPrefixCharacters / 4)
+                if !prefix.hasPrefix(previous) { moves += 1 }
+                previous = prefix
+            }
+            XCTAssertLessThanOrEqual(moves, 8)
+        }
+    }
+
+    /// The clipboard section precedes the typed text in the prompt, so it must not follow it: the
+    /// coordinator distills once, when it pins the clipboard to the field.
+    func test_buildRequest_clipboardSectionDoesNotDependOnTheTypedText() {
+        let clipboard = [
+            "Rooms are ready from noon", "Breakfast costs extra", "Parking is free", "Pets are welcome", "The pool is closed", "Taxi on request"
+        ].joined(separator: "\n")
+        let sections = ["Your rooms ", "Your rooms and parking "].map { text in
+            SuggestionRequestFactory.buildRequest(
+                context: GhostypeTestFixtures.focusedInputContext(precedingText: text),
+                settings: GhostypeTestFixtures.settingsSnapshot(isClipboardContextEnabled: true),
+                configuration: .standard,
+                clipboardContext: clipboard
+            ).request.clipboardContext
+        }
+        XCTAssertEqual(sections, [clipboard, clipboard])
+    }
 }

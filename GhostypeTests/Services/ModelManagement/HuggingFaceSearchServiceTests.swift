@@ -40,6 +40,34 @@ final class HuggingFaceSearchServiceTests: XCTestCase {
         XCTAssertEqual(service.searchState, .idle)
     }
 
+    /// The text field edits `searchQuery` directly, so Load More must not read it.
+    func test_loadMore_continuesTheSubmittedSearchAfterTheFieldWasEdited() async throws {
+        var requests: [String] = []
+        let page = (0..<20).map { HFModelSearchResult(id: "model-\($0)", downloads: 0, likes: 0) }
+        let service = HuggingFaceSearchService(searchModels: { query, _, offset in
+            requests.append("\(query)@\(offset)")
+            return page
+        })
+        Self.retained.append(service)
+        service.searchQuery = "qwen"
+        service.search()
+        try await waitUntil { service.hasMoreResults }
+
+        service.searchQuery = "gemma"
+        service.loadMore()
+        try await waitUntil { requests.count == 2 }
+
+        XCTAssertEqual(requests, ["qwen@0", "qwen@20"])
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTFail("The search did not settle")
+    }
+
     private func makeService() -> HuggingFaceSearchService {
         let service = HuggingFaceSearchService()
         Self.retained.append(service)

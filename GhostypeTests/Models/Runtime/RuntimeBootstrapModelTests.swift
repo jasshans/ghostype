@@ -6,15 +6,17 @@ import XCTest
 /// Exercises `RuntimeBootstrapModel`'s selection persistence, reconciliation, and lifecycle
 /// forwarding against a real `LlamaRuntimeManager` pointed at a throwaway model directory.
 ///
-/// No test ever lets a model load reach native llama.cpp: the planted `.gguf` files are deleted
-/// before any prepare/select runs, so resolution fails inside `BundledRuntimeLocator` (pure file
-/// checks) and the error paths complete deterministically in milliseconds.
+/// Only `test_generate_doesNotReloadAModelThatFailedToLoad` reaches native llama.cpp, with a file it
+/// rejects at the header. Elsewhere the planted `.gguf` files are deleted before any prepare/select
+/// runs, so resolution fails inside `BundledRuntimeLocator` (pure file checks) and the error paths
+/// complete deterministically in milliseconds.
 ///
 /// Both `RuntimeBootstrapModel` and `LlamaRuntimeManager` are `@MainActor` with stored properties
 /// and no `nonisolated deinit`, so instances are quarantined in a process-lifetime retain list
 /// (the `InputMonitorTests` pattern) and all interactions run through `runOnMainActor`.
 final class RuntimeBootstrapModelTests: XCTestCase {
     @MainActor private static var retainedModels: [RuntimeBootstrapModel] = []
+    @MainActor private static var retainedManagers: [LlamaRuntimeManager] = []
 
     /// Persisted-selection key, mirrored from the production constant: it is a persistence
     /// contract across launches, so a silent rename should fail a test.
@@ -311,6 +313,43 @@ final class RuntimeBootstrapModelTests: XCTestCase {
         }
     }
 
+    // MARK: - selectModelWhenInstalled
+
+    /// The Welcome Guide's pick of a model that is already on disk must replace the active one.
+    func test_selectModelWhenInstalled_selectsAnInstalledModel() throws {
+        let directory = try makeModelDirectory(filenames: ["alpha.gguf", "beta.gguf"])
+        let model = runOnMainActor { makeModel(modelDirectory: directory, userDefaults: makeUserDefaults()) }
+        for name in ["alpha.gguf", "beta.gguf"] { try removeModelFile(name, in: directory) }
+
+        let (failed, cancellable) = expectFailureState(of: model)
+        runOnMainActor { model.selectModelWhenInstalled("beta.gguf") }
+        wait(for: [failed], timeout: 10)
+        cancellable.cancel()
+
+        runOnMainActor { XCTAssertEqual(model.selectedModelFilename, "beta.gguf") }
+    }
+
+    func test_selectModelWhenInstalled_waitsForTheDownloadUnlessAnotherModelIsPicked() throws {
+        for picksAnother in [false, true] {
+            let directory = try makeModelDirectory(filenames: ["alpha.gguf", "charlie.gguf"])
+            let userDefaults = makeUserDefaults()
+            let model = runOnMainActor { makeModel(modelDirectory: directory, userDefaults: userDefaults) }
+            runOnMainActor {
+                model.selectModelWhenInstalled("beta.gguf")
+                XCTAssertEqual(model.selectedModelFilename, "alpha.gguf")
+                if picksAnother { model.selectModelWithoutLoading("charlie.gguf") }
+            }
+
+            try Data("not a real model".utf8).write(to: directory.appendingPathComponent("beta.gguf"))
+            runOnMainActor {
+                model.refreshAvailableModels()
+                let expected = picksAnother ? "charlie.gguf" : "beta.gguf"
+                XCTAssertEqual(model.selectedModelFilename, expected)
+                XCTAssertEqual(userDefaults.string(forKey: Self.selectionKey), expected)
+            }
+        }
+    }
+
     // MARK: - Available-model reconciliation
 
     func test_refreshAvailableModels_discoversNewModelsAndKeepsValidSelection() throws {
@@ -377,6 +416,44 @@ final class RuntimeBootstrapModelTests: XCTestCase {
             XCTAssertNil(model.selectedModelFilename)
             XCTAssertNil(userDefaults.string(forKey: Self.selectionKey))
         }
+    }
+
+    // MARK: - Failed loads
+
+    @MainActor
+    func test_generate_doesNotReloadAModelThatFailedToLoad() async throws {
+        let directory = try makeModelDirectory(filenames: ["alpha.gguf"])
+        let manager = LlamaRuntimeManager(
+            configuration: LlamaRuntimeConfiguration(
+                runtimeDirectoryPath: directory.path, preferredModelNames: [], contextWindowTokens: 512, batchSize: 128, gpuLayerCount: 0
+            ),
+            runtimeLocator: BundledRuntimeLocator()
+        )
+        Self.retainedManagers.append(manager)
+        var loads = 0
+        let cancellable = manager.$state.sink { state in
+            if case .loading = state { loads += 1 }
+        }
+        defer { cancellable.cancel() }
+        let options = LlamaGenerationOptions(
+            maxPredictionTokens: 1, temperature: 0, topK: 1, topP: 1, minP: 0, repetitionPenalty: 1
+        )
+
+        for _ in 0..<2 {
+            do {
+                _ = try await manager.generate(prompt: "Hello", options: options)
+                XCTFail("The planted file is not a model")
+            } catch LlamaRuntimeError.unavailable {}
+        }
+        XCTAssertEqual(loads, 1, "The next prediction must not load the broken file again")
+        XCTAssertNotNil(manager.state.failureDetail)
+
+        manager.refreshAvailableModels()
+        _ = try? await manager.generate(prompt: "Hello", options: options)
+        XCTAssertEqual(loads, 2, "A rescan may have found a repaired file")
+
+        try? await manager.prepare()
+        XCTAssertEqual(loads, 3, "An explicit start tries again")
     }
 
     // MARK: - Shutdown forwarding

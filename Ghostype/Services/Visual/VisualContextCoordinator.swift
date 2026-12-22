@@ -23,6 +23,12 @@ final class VisualContextCoordinator {
     private var expiryTask: Task<Void, Never>?
     private var excerptCapturedAt: TimeInterval?
     private var activeSessionIdentity: FocusedInputSessionIdentity?
+    /// Refreshes in a row that found the same draft and brought no new excerpt; see `refreshDelayNanoseconds`.
+    private var idleRefreshes = 0
+    /// The draft the pending refresh compares with.
+    private var refreshDraft = ""
+    /// Set when typing ends an idle stretch: the next capture is used even in the middle of typing.
+    private var adoptsNextCapture = false
 
     private(set) var status: VisualContextStatus = .idle
     private(set) var latestExcerpt: String?
@@ -103,6 +109,7 @@ final class VisualContextCoordinator {
 
         switch decision {
         case .ignore:
+            resumeFrequentRefresh(ifDraftMovedOnTo: snapshotContext.precedingText)
             return
         case .recoverPermissionThenStart:
             cancel(resetState: true)
@@ -243,19 +250,42 @@ final class VisualContextCoordinator {
         }
     }
 
+    /// About 30 s without typing or new screen text stretches the 3 s refresh to 12 s, so a field left
+    /// focused does not screenshot its window every 3 s for hours. It never stops: the excerpt must be
+    /// renewed well within its lifetime, or the first suggestion after a break has no screen text.
+    var refreshDelayNanoseconds: UInt64 {
+        idleRefreshes >= 10 ? refreshIntervalNanoseconds * 4 : refreshIntervalNanoseconds
+    }
+
+    /// Typing after an idle stretch captures at once: a message may have arrived since the last slow
+    /// refresh, and the user is probably answering it.
+    private func resumeFrequentRefresh(ifDraftMovedOnTo draft: String) {
+        guard idleRefreshes > 0, draft != refreshDraft else { return }
+        let wasSlowed = refreshDelayNanoseconds > refreshIntervalNanoseconds
+        idleRefreshes = 0
+        guard wasSlowed else { return }
+        adoptsNextCapture = true
+        // No pending timer means a refresh is running; it re-arms itself when it is done.
+        guard let refreshTask, let sessionID = activeAugmentationSession?.sessionID else { return }
+        refreshTask.cancel()
+        scheduleRefresh(sessionID: sessionID, draft: refreshDraft, delay: 0)
+    }
+
     /// One timer per field, rearmed only after capture completes: slow OCR cannot accumulate jobs.
     /// Refresh uses the same engine-specific crop and limits as the initial capture. In particular,
     /// enabling endpoint refresh does not widen what can reach a network request.
     ///
     /// `draft` is the text before the caret at the previous check: when it moved on by typing, this
     /// refresh is skipped, screenshot included.
-    private func scheduleRefresh(sessionID: UUID, draft: String) {
+    private func scheduleRefresh(sessionID: UUID, draft: String, delay: UInt64? = nil) {
         guard refreshContextProvider != nil else { return }
-        let delay = refreshIntervalNanoseconds
+        refreshDraft = draft
+        let delay = delay ?? refreshDelayNanoseconds
         refreshTask = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: delay) } catch { return }
             guard let self, !Task.isCancelled,
                   let session = self.activeAugmentationSession, session.sessionID == sessionID else { return }
+            self.refreshTask = nil
             let liveContext = self.refreshContextProvider?()
             // Refreshing AX can synchronously publish a different field and start its session.
             // Never cancel that replacement on behalf of this old timer.
@@ -269,6 +299,7 @@ final class VisualContextCoordinator {
                 self.cancel(resetState: true)
                 return
             }
+            self.idleRefreshes = context.precedingText == draft ? self.idleRefreshes + 1 : 0
             if self.shouldHoldExcerpt(whileTyping: context.precedingText, after: draft) {
                 self.scheduleRefresh(sessionID: sessionID, draft: context.precedingText)
                 return
@@ -285,7 +316,7 @@ final class VisualContextCoordinator {
     /// Two chats can share every identity fact, and then another draft is the only sign of a switch.
     /// So only a draft that clearly continues the previous one counts as typing.
     private func shouldHoldExcerpt(whileTyping live: String, after previous: String) -> Bool {
-        guard latestExcerpt != nil, let excerptCapturedAt, live != previous, previous.count >= 12,
+        guard !adoptsNextCapture, latestExcerpt != nil, let excerptCapturedAt, live != previous, previous.count >= 12,
               now() - excerptCapturedAt < Double(excerptLifetimeNanoseconds) / 1_000_000_000 * 2 / 3 else { return false }
         let shared = zip(live, previous).prefix { $0 == $1 }.count
         return shared >= max(12, previous.count / 2)
@@ -303,6 +334,8 @@ final class VisualContextCoordinator {
         activeSessionIdentity = nil
         refreshTask?.cancel()
         refreshTask = nil
+        idleRefreshes = 0
+        adoptsNextCapture = false
         pendingStartTask?.cancel()
         pendingStartTask = nil
         pendingStartContext = nil
@@ -395,6 +428,7 @@ final class VisualContextCoordinator {
             adopted = excerpt
         }
         let changed = current?.text != adopted.text
+        adoptsNextCapture = false
         activeAugmentationSession?.status = .ready
         activeAugmentationSession?.excerpt = adopted
         status = .ready
@@ -403,7 +437,10 @@ final class VisualContextCoordinator {
         scheduleExpiry(sessionID: sessionID, capturedAt: capturedAt)
         GhostypeLogger.app.debug("Visual context ready: \(adopted.text.count) chars")
         publishState()
-        if changed { onInjectedContextReady?(identity) }
+        if changed {
+            idleRefreshes = 0
+            onInjectedContextReady?(identity)
+        }
     }
 
     /// Timer-driven expiry updates the UI and request-driven expiry covers a delayed timer. Both

@@ -105,7 +105,7 @@ extension SuggestionCoordinator {
         }
 
         if let disabledReason = currentDisabledReason(focusSnapshot: snapshot) {
-            disablePredictionsPreservingVisualContext(reason: disabledReason)
+            disablePredictionsPreservingVisualContext(reason: disabledReason, field: snapshot.context)
         } else {
             handleSupportedSnapshot(snapshot)
         }
@@ -329,8 +329,9 @@ extension SuggestionCoordinator {
             .map(settingsSnapshot.disabledAppBundleIdentifiers.contains) ?? false
         if !isAppDisabled, emojiInputObserver?(event) == true {
             suggestionPresentationTiming.clear()
-            if overlayState.isVisible || interactionState.activeSession != nil || preparedContinuation != nil || typingPrediction != nil {
-                cancelPredictionWork()
+            // Always: a speculative request has nothing on screen yet, and would draw behind the panel.
+            cancelPredictionWork()
+            if hasSuggestionArtifactsToClear {
                 clearSuggestion(clearDiagnostics: true)
                 hideOverlay(reason: "Overlay hidden because the emoji picker is active.")
             }
@@ -338,13 +339,14 @@ extension SuggestionCoordinator {
         }
 
         if let disabledReason = currentDisabledReason(focusSnapshot: focusModel.snapshot) {
-            disablePredictions(reason: disabledReason)
+            handleInputEvent(event, whileDisabledBy: disabledReason)
             return false
         }
 
         // A Tab held during post-acceptance regeneration answers the text as it was when pressed.
         // Once the user edits, moves, or dismisses, it must not accept whatever appears next: with
         // no overlay to hide, the usual `.hidden` release never runs on these idle paths.
+        let ownedAcceptKey = postExhaustionAcceptanceState.isArmed
         if event.shouldClearSuggestion {
             releasePostExhaustionAcceptanceWindow()
         }
@@ -369,6 +371,7 @@ extension SuggestionCoordinator {
         }
 
         if let activeSession = interactionState.activeSession {
+            defer { if ownedAcceptKey { keepAcceptKeyWhileGhostIsHidden() } }
             return handleInputEvent(event, with: activeSession)
         }
 
@@ -379,6 +382,24 @@ extension SuggestionCoordinator {
 
         schedulePredictionForInputWithoutSession(event)
         return false
+    }
+
+    private func handleInputEvent(_ event: CapturedInputEvent, whileDisabledBy reason: String) {
+        // Typing where nothing is offered may mean the focus just moved and the slowed poll has not seen it.
+        focusModel.resumeActivePolling()
+        disablePredictions(reason: reason)
+        // The key is seen before the host replaces the selection with it, so look again after.
+        if reason == FocusCapability.textSelectedReason, event.shouldSchedulePrediction {
+            schedulePredictionAfterHostPublishDelay()
+        }
+    }
+
+    /// Typing on through a ghost that is still hidden for its caret must not hand Tab to the host:
+    /// the suggestion is alive, only its redraw is pending (see `hideOverlayAwaitingCaret`).
+    private func keepAcceptKeyWhileGhostIsHidden() {
+        guard interactionState.activeSession != nil, !overlayState.isVisible,
+              !postExhaustionAcceptanceState.isArmed else { return }
+        armPostExhaustionAcceptance()
     }
 
     /// With no session left to reconcile, retire obsolete work and wait for the host's text
@@ -602,9 +623,12 @@ extension SuggestionCoordinator {
                     generation: latestGenerationNumber,
                     message: "Host published exactly the speculated text; keeping the in-flight generation."
                 )
+                isSpeculationPublished = true
                 if let held = heldSpeculativeResult {
                     heldSpeculativeResult = nil
                     Task { await self.apply(result: held.result, workID: held.workID) }
+                } else {
+                    followPublishedSpeculation(expected)
                 }
                 return
             }

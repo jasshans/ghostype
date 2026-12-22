@@ -224,4 +224,63 @@ final class PromptSectionBudgetTests: XCTestCase {
         )
         XCTAssertEqual(kept, [prefix])
     }
+
+    // MARK: - Stable cuts while typing
+
+    /// The screen section is rendered before the caret text, so each change of its cut makes the
+    /// runtime re-read everything after it. It may move once per 128-token step, not once per word.
+    func test_tokenAllocate_cutsContextInStepsAsThePrefixGrows() {
+        let screen = section("screen", String(repeating: "meeting agenda and notes ", count: 100), priority: 45)
+        var prefix = ""
+        var cuts: [String] = []
+        for _ in 0..<300 {
+            prefix += "word "
+            let kept = PromptSectionBudget.allocate(
+                [screen, prefixSection(prefix)], totalTokens: 450, estimate: TokenCountEstimator.estimate
+            )
+            XCTAssertEqual(kept.last?.content, prefix)
+            XCTAssertLessThanOrEqual(kept.reduce(0) { $0 + TokenCountEstimator.estimate($1.content) }, 450)
+            let cut = kept.count == 2 ? kept[0].content : ""
+            if cuts.last != cut { cuts.append(cut) }
+        }
+        XCTAssertGreaterThan(cuts.count, 1)
+        XCTAssertLessThanOrEqual(cuts.count, 300 / 128 + 1)
+    }
+
+    /// Rounding the prefix up must not cost a section that fits as it is.
+    func test_tokenAllocate_keepsASectionThatStillFitsWhole() {
+        let kept = PromptSectionBudget.allocate(
+            [section("notes", "one two three", priority: 40), prefixSection("word")],
+            totalTokens: 4,
+            estimate: TokenCountEstimator.estimate
+        )
+        XCTAssertEqual(kept.map(\.name), ["notes", "prefix"])
+    }
+
+    /// A prefix over the budget loses whole steps from its start, so appended text extends the kept
+    /// slice instead of sliding it.
+    func test_tokenAllocate_cutsAnOversizedPrefixInSteps() {
+        var prefix = (0..<100).map { "w\($0) " }.joined()
+        var previous = ""
+        var moves = 0
+        for index in 0..<100 {
+            prefix += "n\(index) "
+            let kept = PromptSectionBudget.allocate(
+                [prefixSection(prefix)], totalTokens: 60, estimate: TokenCountEstimator.estimate
+            ).first?.content ?? ""
+            XCTAssertTrue(prefix.hasSuffix(kept))
+            XCTAssertLessThanOrEqual(TokenCountEstimator.estimate(kept), 60)
+            if !kept.hasPrefix(previous) { moves += 1 }
+            previous = kept
+        }
+        XCTAssertGreaterThan(moves, 0)
+        XCTAssertLessThan(moves, 20)
+    }
+
+    private func prefixSection(_ content: String) -> PromptSection {
+        PromptSection(
+            name: "prefix", content: content, priority: 100, minChars: 1, maxChars: content.count,
+            truncation: .preserveEnd, preservesWhitespace: true
+        )
+    }
 }

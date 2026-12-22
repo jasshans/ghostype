@@ -23,6 +23,24 @@ final class ScreenTextExtractorTests: XCTestCase {
         await assertNoRecognizedText(from: image, extractor: ScreenTextExtractor())
     }
 
+    /// Lines 17 pt apart in a 982 pt window, whose left edges differ by recognition noise only: the
+    /// order must be the page's, not the noise's.
+    func test_readingOrderKeepsCloseLinesOfATallWindowTopToBottom() {
+        let noise: [CGFloat] = [0.0014, 0, 0.0009, 0.0003, 0.0012]
+        let boxes = noise.enumerated().map { line, offset in
+            CGRect(x: 0.263 + offset, y: 0.9 - 0.0173 * CGFloat(line), width: 0.4, height: 0.013)
+        }
+        XCTAssertEqual(ScreenTextExtractor.readingOrder(of: boxes), [0, 1, 2, 3, 4])
+        XCTAssertEqual(ScreenTextExtractor.readingOrder(of: boxes.reversed()), [4, 3, 2, 1, 0])
+    }
+
+    func test_readingOrderReadsOneRowLeftToRight() {
+        let time = CGRect(x: 0.8, y: 0.502, width: 0.05, height: 0.011)
+        let name = CGRect(x: 0.1, y: 0.5, width: 0.2, height: 0.014)
+        let below = CGRect(x: 0.05, y: 0.48, width: 0.2, height: 0.014)
+        XCTAssertEqual(ScreenTextExtractor.readingOrder(of: [below, time, name]), [2, 1, 0])
+    }
+
     func test_uniformityDetectorSkipsOnlyPixelUniformImages() throws {
         XCTAssertTrue(ScreenImageUniformity.isUniform(try makeSolidImage(width: 128, height: 128)))
         XCTAssertFalse(ScreenImageUniformity.isUniform(try makeMarkedImage(width: 128, height: 128)))

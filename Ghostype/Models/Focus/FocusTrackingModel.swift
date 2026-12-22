@@ -91,6 +91,10 @@ final class FocusTrackingModel: ObservableObject {
         tracker.forgetUnsupportedFocus()
     }
 
+    func resumeActivePolling() {
+        tracker.resumeActivePolling()
+    }
+
     /// Lets the poll timer run fast only while a suggestion is on screen (light focus checks).
     func setSuggestionVisible(_ visible: Bool) {
         tracker.isSuggestionVisible = visible

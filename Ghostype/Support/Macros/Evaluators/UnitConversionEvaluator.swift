@@ -59,7 +59,12 @@ struct UnitConversionEvaluator: MacroEvaluating {
         if value == value.rounded(), value.magnitude < 1e12 {
             return String(Int64(value))
         }
-        return String(format: "%.4g", value)
+        guard value.magnitude >= 1000 else { return String(format: "%.4g", value) }
+        // `%.4g` would drop digits here and switch to `3.281e+04` from 10,000 on.
+        var fixed = String(format: "%.2f", value)
+        while fixed.hasSuffix("0") { fixed.removeLast() }
+        if fixed.hasSuffix(".") { fixed.removeLast() }
+        return fixed
     }
 
     private static let units: [String: Quantity] = [

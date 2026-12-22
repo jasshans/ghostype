@@ -429,7 +429,11 @@ final class TypingHistoryStore: ObservableObject, SuggestionHistoryProviding {
             let baseline = recent?.recordID == finished.recordID ? recent?.rawText ?? "" : finished.initialText
             if finished.rawText.hasPrefix(baseline) {
                 // Suggestion memory outlives this process like history does: no secrets there either.
-                let added = TypingHistoryScrubber.scrub(String(finished.rawText.dropFirst(baseline.count)))
+                // Scrubbed together with the baseline, which may hold the first half of a card number.
+                let scrubbed = TypingHistoryScrubber.scrub(
+                    before: baseline, after: String(finished.rawText.dropFirst(baseline.count))
+                )
+                let added = String(scrubbed.text.dropFirst(scrubbed.typedLength))
                 if added.count >= Self.minimumTypedLearningCharacters {
                     onDidFinishRecording?(added, finished.bundleIdentifier)
                 }

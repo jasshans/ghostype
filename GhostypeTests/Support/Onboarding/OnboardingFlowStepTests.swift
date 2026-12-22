@@ -40,6 +40,16 @@ final class OnboardingFlowStepTests: XCTestCase {
         XCTAssertEqual(WelcomeStep.allCases.map(\.preferredWindowSize.height), [640, 600, 720, 620, 580, 740])
     }
 
+    /// A failed download (a first run without a network) must not trap the user on the model step.
+    @MainActor
+    func test_modelStepContinuesOnceADownloadWasTried() {
+        for state: ModelDownloadState in [.downloading(progress: nil), .paused(progress: 0.5), .failed("offline"), .downloaded] {
+            XCTAssertTrue(WelcomeView.allowsContinuing(withModel: state), "\(state)")
+        }
+        XCTAssertFalse(WelcomeView.allowsContinuing(withModel: .idle))
+        XCTAssertFalse(WelcomeView.allowsContinuing(withModel: nil))
+    }
+
     func test_resumeFallback_outOfRangeIndicesFailToInitialize() {
         // `WelcomeView` falls back to `.welcome` when the persisted index doesn't resolve; this
         // pins the init behavior that fallback relies on (stale or corrupt values return nil).

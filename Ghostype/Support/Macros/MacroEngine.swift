@@ -17,17 +17,17 @@ struct MacroEngine {
     /// The production engine.
     static func standard(
         now: @escaping () -> Date = Date.init,
-        calendar: Calendar = .current,
-        locale: Locale = .current,
+        calendar: @autoclosure @escaping () -> Calendar = .current,
+        locale: @autoclosure @escaping () -> Locale = .current,
         randomSource: @escaping (ClosedRange<Int>) -> Int = { Int.random(in: $0) },
         snippets: @escaping () -> [UserSnippet] = { [] }
     ) -> MacroEngine {
         MacroEngine(evaluators: [
             SnippetMacroEvaluator(snippets: snippets),
-            DateMacroEvaluator(now: now, calendar: calendar, locale: locale),
+            DateMacroEvaluator(now: now, calendar: calendar(), locale: locale()),
             RandomMacroEvaluator(randomSource: randomSource),
-            UnitConversionEvaluator(locale: locale),
-            CurrencyEvaluator(locale: locale),
+            UnitConversionEvaluator(locale: locale()),
+            CurrencyEvaluator(locale: locale()),
             ArithmeticEvaluator()
         ])
     }

@@ -23,8 +23,8 @@ nonisolated struct EmojiTriggerStateMachine {
     /// Forces the machine back to idle. The controller calls this when it aborts a capture the
     /// machine optimistically opened (for example in a secure field), and after teardown so the next
     /// `:` is evaluated from a clean slate.
-    mutating func reset() {
-        state = .idle(previousCharacter: nil)
+    mutating func reset(previousCharacter: Character? = nil) {
+        state = .idle(previousCharacter: previousCharacter)
     }
 
     /// Result of feeding one input: the side effects to run and whether the originating key should
