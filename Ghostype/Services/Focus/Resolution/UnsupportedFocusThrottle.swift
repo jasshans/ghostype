@@ -9,10 +9,12 @@ import Foundation
 /// on the main thread: measured 2026-12-22 in Brave at a median 31 ms and up to 295 ms per capture,
 /// repeated on every key press, while captures in real text fields took about 5 ms.
 ///
-/// Keyed on the focused element and `FocusTracker`'s `focusChangeSequence`: clicking into a field
-/// changes both, so a real field is always resolved at once. The window is short because Chromium
-/// builds its accessibility tree lazily, and an editable can appear under the same focused wrapper a
-/// moment later. Only slow misses are remembered; a cheap miss costs nothing to repeat.
+/// Keyed on the focused element and `FocusTracker`'s `focusChangeSequence`. Neither has to change
+/// when a click moves typing into a field (Chromium and Electron can keep the same focused wrapper,
+/// and the sequence only moves once a field resolves), so every mouse click also clears this memory.
+/// The window is short because Chromium builds its accessibility tree lazily, and an editable can
+/// appear under the same focused wrapper a moment later. Only slow misses are remembered; a cheap
+/// miss costs nothing to repeat.
 ///
 /// A reference type so the value-typed resolver can carry it across captures; owned by
 /// `FocusSnapshotResolver`, which `FocusTracker` keeps for the app's lifetime.
@@ -54,6 +56,10 @@ final class UnsupportedFocusThrottle {
         key = Key(elementIdentifier: elementIdentifier, focusChangeSequence: focusChangeSequence)
         recordedAt = now
         reason = unsupportedReason
+    }
+
+    func invalidate() {
+        key = nil
     }
 
     // Mirrors DeepGeometryWalkThrottle: keep deallocation off the back-deployment main-actor

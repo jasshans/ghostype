@@ -8,8 +8,9 @@ import XCTest
 /// and anything else (setting off, a slow press, an intervening key, a held key, an app with its own
 /// Accept Entire Suggestion binding) keeps word-by-word acceptance.
 ///
-/// The rig's host never publishes inserted text, so every accept reconciles against the original
-/// "Hello " and drops the chunk's leading space; the expected chunks below reflect that. Press
+/// The rig's host never publishes inserted text, so the snapshot stays at the original "Hello ".
+/// Only the first chunk drops its leading space; later ones keep it, because the word boundary is
+/// read from what the session already typed, not the stale snapshot ("Hello world again"). Press
 /// timing comes from a manual clock, so no assertion depends on how fast the runner executes.
 @MainActor
 final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
@@ -32,7 +33,7 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
 
         clock.now += 0.1
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again tomorrow"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again tomorrow"])
         XCTAssertNil(rig.interactionState.activeSession, "The pair must exhaust the suggestion")
     }
 
@@ -44,7 +45,7 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
         clock.now += 0.1
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
 
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again"])
         XCTAssertEqual(rig.interactionState.activeSession?.remainingText, " tomorrow")
     }
 
@@ -56,7 +57,7 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
         clock.now += DoubleTapAcceptanceState.window + 0.05
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
 
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again"])
     }
 
     func testInterveningKeyCancelsThePendingDoubleTap() async {
@@ -72,7 +73,7 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
         clock.now += 0.1
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
 
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again"])
     }
 
     func testHeldKeyRepeatsAcceptWordByWordWithoutDoubleTapping() async {
@@ -84,13 +85,13 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
         // repeat takes one more word, as holding Tab always has, and does not finish the pair.
         clock.now += 0.05
         XCTAssertTrue(rig.coordinator.handleInputEvent(heldTab))
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again"])
 
         // Nor does the first press stay armed behind the repeat, so the next real press, still
         // inside the window of that first press, is a first press again.
         clock.now += 0.05
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again", "tomorrow"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again", " tomorrow"])
     }
 
     func testAppWithItsOwnFullAcceptBindingKeepsWordByWordAcceptance() async {
@@ -103,7 +104,7 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
         clock.now += 0.1
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
 
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again"])
     }
 
     func testOtherAppsFullAcceptBindingsLeaveThisAppsDoubleTapAlone() async {
@@ -114,7 +115,7 @@ final class SuggestionCoordinatorDoubleTapTests: XCTestCase {
         clock.now += 0.1
         XCTAssertTrue(rig.coordinator.handleInputEvent(tab))
 
-        XCTAssertEqual(rig.inserter.insertedChunks, ["world", "again tomorrow"])
+        XCTAssertEqual(rig.inserter.insertedChunks, ["world", " again tomorrow"])
     }
 
     private func makeReadyRig(

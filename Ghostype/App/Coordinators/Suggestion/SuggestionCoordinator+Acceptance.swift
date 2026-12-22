@@ -182,9 +182,17 @@ extension SuggestionCoordinator {
         // the user types the separating space themselves, producing a double space on accept. The
         // session still advances by the full `acceptedChunk`; the whitespace we skip typing is the
         // field's own, so the post-insertion consumed-suffix accounting still lines up.
+        // Once part of the session is consumed, the snapshot may predate that insert (validation
+        // tolerates an unpublished Chromium insert), so its last character is the text before the
+        // previous chunk: "I think " + "we" would read as ending in a space and glue the next word
+        // on ("weshould"). The session's own anchor plus what it consumed is what the field holds.
+        let wordBoundaryText = sessionForAcceptance.consumedCharacterCount > 0
+            ? sessionForAcceptance.baseContext.precedingText
+                + String(sessionForAcceptance.fullText.prefix(sessionForAcceptance.consumedCharacterCount))
+            : liveContext.precedingText
         let insertionChunk = SuggestionSessionReconciler.insertionChunk(
             forAcceptedChunk: acceptedChunk,
-            precedingText: liveContext.precedingText
+            precedingText: wordBoundaryText
         )
 
         let insertionText = insertionTextApplyingAutoSpace(

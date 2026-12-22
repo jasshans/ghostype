@@ -416,6 +416,8 @@ final class SuggestionCoordinatorInputTests: SuggestionCoordinatorRigTestCase {
 
         rig.permissionProvider.inputMonitoringGranted = false
         rig.permissionProvider.inputSubject.send(false)
+        // Delivered on the next main-queue turn, after `@Published` has stored the new value.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
 
         XCTAssertEqual(
             rig.coordinator.state,
@@ -425,6 +427,7 @@ final class SuggestionCoordinatorInputTests: SuggestionCoordinatorRigTestCase {
 
         rig.permissionProvider.inputMonitoringGranted = true
         rig.permissionProvider.inputSubject.send(true)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
 
         XCTAssertEqual(rig.coordinator.state, .idle)
         XCTAssertEqual(rig.visualContext.startedSessions.count, 1, "Granting restarts capture for the focused field")

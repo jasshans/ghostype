@@ -81,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Combine subscriptions keep the app's long-lived services in sync as permission and
         // focus state changes over time.
         permissionManager.$inputMonitoringGranted
+            // `@Published` emits in willSet; deliver after the store so the handler reads the new value.
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.inputMonitor.refresh()
             }

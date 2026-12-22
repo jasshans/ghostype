@@ -86,6 +86,11 @@ final class FocusTrackingModel: ObservableObject {
         tracker.invalidateTransientCaretCaches()
     }
 
+    /// A click may have moved typing into a field; see `UnsupportedFocusThrottle`.
+    func forgetUnsupportedFocus() {
+        tracker.forgetUnsupportedFocus()
+    }
+
     /// Lets the poll timer run fast only while a suggestion is on screen (light focus checks).
     func setSuggestionVisible(_ visible: Bool) {
         tracker.isSuggestionVisible = visible
