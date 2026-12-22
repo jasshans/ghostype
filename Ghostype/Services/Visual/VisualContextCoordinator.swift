@@ -214,6 +214,11 @@ final class VisualContextCoordinator {
                         cancel(resetState: true)
                         return
                     }
+                    if let draft = liveContext?.precedingText, shouldHoldExcerpt(whileTyping: draft, after: snapshotContext.precedingText) {
+                        visualContextTask = nil
+                        scheduleRefresh(sessionID: session.sessionID, draft: draft)
+                        return
+                    }
                 }
 
                 applyExcerpt(
@@ -234,14 +239,17 @@ final class VisualContextCoordinator {
             }
             guard !Task.isCancelled, activeAugmentationSession?.sessionID == session.sessionID else { return }
             visualContextTask = nil
-            scheduleRefresh(sessionID: session.sessionID)
+            scheduleRefresh(sessionID: session.sessionID, draft: snapshotContext.precedingText)
         }
     }
 
     /// One timer per field, rearmed only after capture completes: slow OCR cannot accumulate jobs.
     /// Refresh uses the same engine-specific crop and limits as the initial capture. In particular,
     /// enabling endpoint refresh does not widen what can reach a network request.
-    private func scheduleRefresh(sessionID: UUID) {
+    ///
+    /// `draft` is the text before the caret at the previous check: when it moved on by typing, this
+    /// refresh is skipped, screenshot included.
+    private func scheduleRefresh(sessionID: UUID, draft: String) {
         guard refreshContextProvider != nil else { return }
         let delay = refreshIntervalNanoseconds
         refreshTask = Task { [weak self] in
@@ -261,8 +269,27 @@ final class VisualContextCoordinator {
                 self.cancel(resetState: true)
                 return
             }
+            if self.shouldHoldExcerpt(whileTyping: context.precedingText, after: draft) {
+                self.scheduleRefresh(sessionID: sessionID, draft: context.precedingText)
+                return
+            }
             self.capture(context: context, session: session)
         }
+    }
+
+    /// Whether the user is in the middle of typing, so the excerpt in use should stay. New screen
+    /// text re-decodes everything after it (1-2 s on a hybrid model) and hides the suggestion, and
+    /// in a chat or an AI app it can arrive on every refresh. It is adopted at the next pause, or
+    /// once the excerpt nears its expiry.
+    ///
+    /// Two chats can share every identity fact, and then another draft is the only sign of a switch.
+    /// So only a draft that clearly continues the previous one counts as typing.
+    private func shouldHoldExcerpt(whileTyping live: String, after previous: String) -> Bool {
+        guard latestExcerpt != nil, let excerptCapturedAt, live != previous, previous.count >= 12,
+              now() - excerptCapturedAt < Double(excerptLifetimeNanoseconds) / 1_000_000_000 * 2 / 3 else { return false }
+        let shared = zip(live, previous).prefix { $0 == $1 }.count
+        return shared >= max(12, previous.count / 2)
+            || SlidingTextWindow.appendedText(live: live, base: previous, maximumAppendedUTF16: 200) != nil
     }
 
     /// Clears screenshot-derived context state and cancels any in-flight capture/OCR work.

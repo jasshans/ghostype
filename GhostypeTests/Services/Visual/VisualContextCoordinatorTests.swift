@@ -23,6 +23,99 @@ final class VisualContextCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.latestExcerpt, generator.text)
     }
 
+    /// New text elsewhere in the window (a reply streaming in) must not reset the prompt under the
+    /// user's fingers: it re-reads up to the whole prompt, 1-2 s. It is taken up at the next pause.
+    func test_newScreenTextWaitsForAPauseInTyping() async throws {
+        let generator = StubVisualContextGenerator()
+        let coordinator = makeCoordinator(generator)
+        var draft = "Hi Alex, thanks for the update"
+        var isTyping = true
+        var checks = 0
+        coordinator.refreshContextProvider = {
+            checks += 1
+            if isTyping { draft += " more" }
+            return GhostypeTestFixtures.focusedInputSnapshot(precedingText: draft)
+        }
+        var notifications = 0
+        coordinator.onInjectedContextReady = { _ in notifications += 1 }
+        coordinator.startSessionIfNeeded(for: GhostypeTestFixtures.focusedInputSnapshot(precedingText: draft), configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { notifications == 1 }
+        let original = generator.text
+        let captures = generator.contexts.count
+        generator.text = "The assistant wrote another long answer"
+        let checksBefore = checks
+        try await waitUntil { checks >= checksBefore + 4 }
+        XCTAssertEqual(coordinator.latestExcerpt, original)
+        XCTAssertEqual(notifications, 1)
+        XCTAssertEqual(generator.contexts.count, captures, "No screenshot while typing")
+
+        isTyping = false
+        try await waitUntil { notifications == 2 }
+        XCTAssertEqual(coordinator.latestExcerpt, generator.text)
+    }
+
+    /// A capture that began in a pause and finishes after typing resumed waits as well.
+    func test_captureFinishingAfterTypingResumedIsNotApplied() async throws {
+        let generator = StubVisualContextGenerator()
+        let coordinator = makeCoordinator(generator)
+        var live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hi Alex, thanks for the update")
+        coordinator.refreshContextProvider = { live }
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        defer { coordinator.cancel(resetState: true); generator.pending?.resume(); generator.pending = nil }
+        try await waitUntil { coordinator.status == .ready }
+        let original = generator.text
+        generator.suspendNext = true
+        try await waitUntil { generator.pending != nil }
+        generator.text = "The assistant wrote another long answer"
+        live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hi Alex, thanks for the update, I")
+        let reads = generator.completedCount
+        generator.pending?.resume()
+        generator.pending = nil
+        try await waitUntil { generator.completedCount == reads + 1 }
+        XCTAssertEqual(coordinator.latestExcerpt, original)
+        try await waitUntil { coordinator.latestExcerpt == generator.text }
+    }
+
+    /// The hold is bounded: old screen text may not describe the prompt for as long as someone types.
+    func test_longTypingWithoutAPauseStillRefreshes() async throws {
+        let generator = StubVisualContextGenerator()
+        var uptime: TimeInterval = 10
+        let coordinator = VisualContextCoordinator(
+            screenshotContextGenerator: generator, screenRecordingPermissionProvider: { true },
+            refreshIntervalNanoseconds: 30_000_000, now: { uptime }
+        )
+        var draft = "Hi Alex, thanks for the update"
+        coordinator.refreshContextProvider = {
+            draft += " more"
+            return GhostypeTestFixtures.focusedInputSnapshot(precedingText: draft)
+        }
+        coordinator.startSessionIfNeeded(for: GhostypeTestFixtures.focusedInputSnapshot(precedingText: draft), configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { coordinator.status == .ready }
+        generator.text = "The assistant wrote another long answer"
+        uptime += 21
+        try await waitUntil { coordinator.latestExcerpt == generator.text }
+    }
+
+    /// Two chats can share every identity fact. Another draft is then the only sign of the switch,
+    /// so it must never be taken for typing that keeps the first chat's text in the prompt.
+    func test_anotherDraftIsNotMistakenForTyping() async throws {
+        let generator = StubVisualContextGenerator()
+        let coordinator = makeCoordinator(generator)
+        var live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hi Alex, thanks for the update")
+        coordinator.refreshContextProvider = { live }
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { coordinator.status == .ready }
+        generator.text = "A different conversation about holidays"
+        let captures = generator.contexts.count
+        live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hi Maria, are you free")
+        try await waitUntil { generator.contexts.count > captures }
+        XCTAssertEqual(generator.contexts[captures].precedingText, "Hi Maria, are you free", "The first check must capture, not wait")
+        try await waitUntil { coordinator.latestExcerpt == generator.text }
+    }
+
     func test_ocrJitterKeepsTheCurrentExcerptByteIdenticalWithoutNotifying() async throws {
         let generator = StubVisualContextGenerator()
         let original = "Investigate screen context sessi\nThe newest message asks about the deadline"
