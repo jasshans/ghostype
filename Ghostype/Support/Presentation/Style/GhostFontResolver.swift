@@ -367,8 +367,9 @@ enum GhostFontResolver {
 
     private static func systemWeight(in name: String) -> NSFont.Weight {
         let lowered = name.lowercased()
+        // Before "bold", which "semibold" contains. The system face calls the same weight "Demi".
+        if lowered.contains("semibold") || lowered.contains("demi") { return .semibold }
         if lowered.contains("bold") { return .bold }
-        if lowered.contains("semibold") { return .semibold }
         if lowered.contains("medium") { return .medium }
         if lowered.contains("light") { return .light }
         return .regular

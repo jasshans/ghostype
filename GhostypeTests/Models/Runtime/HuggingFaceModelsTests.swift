@@ -60,9 +60,7 @@ final class HuggingFaceModelsTests: XCTestCase {
     func test_hfRepoFile_downloadURLEncodesPathsThatNeedEscaping() throws {
         let url = try XCTUnwrap(makeFile(path: "my model.gguf").downloadURL(repoId: "org/repo"))
 
-        XCTAssertEqual(url.host, "huggingface.co")
-        XCTAssertFalse(url.absoluteString.contains(" "))
-        XCTAssertTrue(url.absoluteString.hasSuffix("?download=true"))
+        XCTAssertEqual(url.absoluteString, "https://huggingface.co/org/repo/resolve/main/my%20model.gguf?download=true")
     }
 
     @MainActor

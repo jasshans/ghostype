@@ -262,6 +262,13 @@ final class GhostFontResolverTests: XCTestCase {
 /// PostScript name (`.SFNS-Regular`), which the logs and the typeface match then take for a
 /// different face (Obsidian, 2026-09-10).
 final class GhostFontResolverResizingTests: XCTestCase {
+    func testSemiboldSystemTextIsNotDrawnBold() throws {
+        let expected = NSFont.systemFont(ofSize: 16, weight: .semibold).fontName
+        for name in [".SFNS-Semibold", ".AppleSystemUIFontDemi"] {
+            XCTAssertEqual(try XCTUnwrap(GhostFontResolver.font(named: name, size: 16)).fontName, expected, name)
+        }
+    }
+
     func testTheSystemFaceKeepsItsNameAndAdvancesWhenResized() {
         let system = NSFont.systemFont(ofSize: 16)
         let resized = GhostFontResolver.resized(system, to: 15.8)

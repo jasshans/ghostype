@@ -652,6 +652,9 @@ final class InputMonitor {
                 return Unmanaged.passUnretained(event)
             }
 
+            // A held key repeats: still ours to swallow, but one press is one toggle.
+            guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return nil }
+
             onGlobalToggleHotkey?()
             GhostypeLogger.app.debug("Toggle tap consumed keyCode=\(keyCode) modifiers=\(modifiers.rawValue)")
             return nil
@@ -687,20 +690,10 @@ final class InputMonitor {
             return Unmanaged.passUnretained(event)
 
         case .keyDown:
-            // Identity first: every event the inserter posts carries the synthetic marker, which
-            // survives any counter race. The countdown alone proved leaky under rapid accept
-            // bursts (async tap delivery interleaves chunks), and one leaked synthetic keydown
-            // classified as typing is enough to invalidate the very suggestion being accepted. This
-            // also subsumes the #668 paste-path concern: the synthetic Cmd-V carries the marker, so
-            // identity suppresses it even if a racing real keystroke consumed its countdown token
-            // first. The countdown check below remains as the secondary gate for unmarked events.
+            // Every event the inserter posts carries the synthetic marker. Identity is the only gate:
+            // counting expected events instead made a real key that arrived first take the token, so
+            // the ghost never reacted to it.
             if suppressionController.isSynthetic(event) {
-                _ = suppressionController.consumeIfNeeded()
-                onSuppressedSyntheticInput?()
-                return Unmanaged.passUnretained(event)
-            }
-
-            if suppressionController.consumeIfNeeded() {
                 onSuppressedSyntheticInput?()
                 return Unmanaged.passUnretained(event)
             }
@@ -1015,8 +1008,13 @@ final class InputMonitor {
         }
 
         if flags.contains(.maskCommand) {
-            let mutationShortcutKeyCodes: Set<CGKeyCode> = [0, 6, 7, 9]
-            let kind: CapturedInputEvent.Kind = mutationShortcutKeyCodes.contains(keyCode) ? .shortcutMutation : .dismissal
+            // Matched by letter so AZERTY, QWERTZ and Dvorak work. Layouts that type no Latin letters
+            // resolve Command shortcuts by key position.
+            let letter = keyEvent.characters.lowercased()
+            let isMutation = letter.first?.isASCII == true && letter.first?.isLetter == true
+                ? ["a", "z", "x", "v"].contains(letter)
+                : [0, 6, 7, 9].contains(keyCode)
+            let kind: CapturedInputEvent.Kind = isMutation ? .shortcutMutation : .dismissal
             return CapturedInputEvent(kind: kind, keyCode: keyCode, characters: "", flags: flags)
         }
 

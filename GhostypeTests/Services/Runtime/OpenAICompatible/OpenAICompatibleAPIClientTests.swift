@@ -331,6 +331,31 @@ final class OpenAICompatibleAPIClientTests: XCTestCase {
         XCTAssertEqual(output, " next")
     }
 
+    func test_chatGeneration_dropsReasoningEffortForAServerThatRejectsIt() async throws {
+        let client = makeClient()
+        var sentReasoningEffort: [Bool] = []
+        EndpointStubURLProtocol.handler = { request in
+            let hasEffort = try Self.jsonBody(request)["reasoning_effort"] != nil
+            sentReasoningEffort.append(hasEffort)
+            return hasEffort
+                ? Self.response(request: request, statusCode: 400, body: #"{"error":{"message":"unsupported"}}"#)
+                : Self.response(
+                    request: request, contentType: "text/event-stream",
+                    body: "data: {\"choices\":[{\"delta\":{\"content\":\" next\"}}]}\n\ndata: [DONE]\n\n"
+                )
+        }
+
+        for _ in 0..<2 {
+            let output = try await client.generate(
+                configuration: configuration(mode: .chatCompletions), apiKey: nil, prompt: "Continue me",
+                options: Self.options, onPartialRawText: nil
+            )
+            XCTAssertEqual(output, " next")
+        }
+
+        XCTAssertEqual(sentReasoningEffort, [true, false, false], "Only the first suggestion pays for the retry")
+    }
+
     func test_generationMapsNonSuccessStatus() async {
         let client = makeClient()
         EndpointStubURLProtocol.handler = { request in

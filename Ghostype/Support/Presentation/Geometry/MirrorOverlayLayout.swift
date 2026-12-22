@@ -128,6 +128,12 @@ struct MirrorOverlayLayout: Equatable {
         } else {
             originY = minY
         }
+        // Raised off the bottom edge, the card can land on the line being typed; go above it instead.
+        let caret = geometry.caretRect
+        if hasCaretLine(caret), originY < caret.maxY, originY + cardHeight > caret.minY,
+           caret.maxY + Metrics.anchorGap <= maxY {
+            originY = caret.maxY + Metrics.anchorGap
+        }
 
         let panelFrame = CGRect(
             x: originX,

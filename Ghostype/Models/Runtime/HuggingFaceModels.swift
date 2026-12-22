@@ -34,11 +34,10 @@ struct HFRepoFile: Codable, Equatable, Identifiable {
     }
 
     func downloadURL(repoId: String) -> URL? {
-        let encodedPath = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
         var components = URLComponents()
         components.scheme = "https"
         components.host = "huggingface.co"
-        components.path = "/\(repoId)/resolve/main/\(encodedPath)"
+        components.path = "/\(repoId)/resolve/main/\(path)"
         components.queryItems = [URLQueryItem(name: "download", value: "true")]
         return components.url
     }

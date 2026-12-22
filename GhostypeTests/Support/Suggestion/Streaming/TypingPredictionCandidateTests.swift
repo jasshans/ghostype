@@ -36,6 +36,17 @@ final class TypingPredictionCandidateTests: XCTestCase {
         XCTAssertEqual(rebased?.generation, 3)
     }
 
+    func testTypingInALongDocumentSurvivesTheSlidingCaptureWindow() {
+        let document = String((0..<800).map { "word\($0) " }.joined().prefix(4096))
+        let source = snapshot(document)
+        var candidate = candidate(source)
+        XCTAssertTrue(candidate.receive(result("you the report"), final: false))
+        XCTAssertTrue(candidate.append("you ", in: source, at: 1))
+        let live = snapshot(String((document + "you ").suffix(4096)))
+        XCTAssertTrue(candidate.accepts(live))
+        XCTAssertEqual(candidate.rebased(result("you the report"), in: live, generation: 2)?.text, "the report")
+    }
+
     func testUncoveredTypingHasOneBoundedGracePeriod() {
         let source = snapshot("I'll send ")
         var candidate = candidate(source)

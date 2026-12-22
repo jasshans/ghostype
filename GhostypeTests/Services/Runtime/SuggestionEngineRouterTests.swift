@@ -126,6 +126,22 @@ final class SuggestionEngineRouterRoutingTests: XCTestCase {
         XCTAssertEqual(result.suppressionReason, "historyWithheldFromEndpoint")
     }
 
+    /// The prompt of a local request may hold screen text even without history.
+    func test_endpointNeverReceivesARequestBuiltForALocalEngine() async throws {
+        let rig = makeRig(engine: .openAICompatible)
+        let local = SuggestionRequestFactory.buildRequest(
+            context: GhostypeTestFixtures.focusedInputContext(),
+            settings: GhostypeTestFixtures.settingsSnapshot(),
+            configuration: .standard,
+            visualContextSummary: "Private screen text"
+        ).request
+
+        let result = try await rig.router.generateSuggestion(for: local)
+
+        XCTAssertTrue(rig.endpoint.requests.isEmpty)
+        XCTAssertEqual(result.text, "")
+    }
+
     func test_llamaSelection_routesToLlamaEngineAndRecordsTheModelName() async throws {
         let rig = makeRig(engine: .llamaOpenSource)
 

@@ -164,8 +164,9 @@ nonisolated struct OpenAICompatibleEndpointConfiguration: Equatable, Sendable {
         }
 
         // A single-label DNS name is not proof of LAN scope: DNS may resolve it publicly.
-        if host.hasSuffix(".local") || host.hasPrefix("fc") || host.hasPrefix("fd")
-            || (host.hasPrefix("fe") && (host.dropFirst(2).first.map { "89ab".contains($0) } ?? false)) {
+        if host.hasSuffix(".local") { return .localNetwork }
+        // Private IPv6 ranges. The colon is what tells fd12:… from a site such as fcbarcelona.com.
+        if host.contains(":"), ["fc", "fd", "fe8", "fe9", "fea", "feb"].contains(where: host.hasPrefix) {
             return .localNetwork
         }
 

@@ -33,6 +33,8 @@ final class OpenAICompatibleEndpointConfigurationTests: XCTestCase {
             // Not a valid IPv4 literal, so it is treated as a DNS name.
             ("256.1.1.1", .publicInternet),
             ("models.example.com", .publicInternet),
+            ("fcbarcelona.com", .publicInternet),
+            ("fd-api.example.com", .publicInternet),
             // A single-label name may resolve publicly, so it is not assumed to be on the LAN.
             ("internal-llm", .publicInternet)
         ]

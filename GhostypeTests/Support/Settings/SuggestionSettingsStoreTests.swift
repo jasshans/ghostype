@@ -775,6 +775,12 @@ final class SuggestionSettingsStoreTests: XCTestCase {
         store.savePluggedInModelFilename("big.gguf")
         store.savePluggedInEndpointModelName("big-endpoint")
         defaults.set("Spanish", forKey: "ghostypeResponseLanguage")
+        // Written by the panes themselves, not through the store.
+        let paneKeys = [
+            SuggestionSettingsStore.menuBarIconVisibleDefaultsKey, SpeedSettings.shortContextKey,
+            SpeedSettings.promptTokensKey, GhostTextSizeSettings.matchTextSizeKey, MenuBarIconStyle.defaultsKey
+        ]
+        paneKeys.forEach { defaults.set(0, forKey: $0) }
 
         // Sanity: the dirty values really landed, so the assertions below aren't vacuous.
         XCTAssertNotEqual(store.load(configuration: .standard), pristine)
@@ -784,6 +790,7 @@ final class SuggestionSettingsStoreTests: XCTestCase {
         XCTAssertEqual(afterReset, pristine)
         XCTAssertEqual(store.load(configuration: .standard), pristine, "reset must persist for the next launch")
         XCTAssertNil(defaults.object(forKey: "ghostypeResponseLanguage"), "the legacy key must be scrubbed too")
+        for key in paneKeys { XCTAssertNotEqual(defaults.object(forKey: key) as? Int, 0, key) }
     }
 
     // MARK: - helpers

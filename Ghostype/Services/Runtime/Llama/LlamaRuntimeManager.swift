@@ -376,7 +376,15 @@ final class LlamaRuntimeManager: ObservableObject {
         // A stop or a newer startup replaced this one while the (uncancellable, synchronous) load
         // ran: its result must not publish `.ready` or clear the newer task. The core serializes
         // load and unload, so the replaced model is released by whoever superseded it.
-        guard self.startupTask == startupTask else { throw LlamaRuntimeError.cancelled }
+        guard self.startupTask == startupTask else {
+            // Two requests can wait for one load. The first to resume publishes it and clears the
+            // task; the load succeeded for the second one too.
+            if let prepared = try? outcome.get(), let cachedRuntime,
+               cachedRuntime.resolvedRuntime.modelFileURL == prepared.resolvedRuntime.modelFileURL {
+                return cachedRuntime
+            }
+            throw LlamaRuntimeError.cancelled
+        }
         do {
             // `get()` rethrows if startup failed; the manager converts those failures into
             // user-facing bootstrap state below.

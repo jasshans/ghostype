@@ -33,6 +33,11 @@ enum RuntimeBootstrapState: Equatable, Sendable {
         }
         return nil
     }
+
+    var isReady: Bool {
+        if case .ready = self { return true }
+        return false
+    }
 }
 
 /// One discovered GGUF model option that can be displayed in the menu and loaded at runtime.
