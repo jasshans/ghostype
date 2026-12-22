@@ -99,10 +99,11 @@ final class SuggestionEngineRouter {
             return result
         case .openAICompatible:
             // The request was built from a settings snapshot; power-source switching can move the
-            // live engine to the endpoint in between. Typing history must never leave this Mac, so
-            // a request that carries it is dropped rather than sent.
-            guard request.historyExamples.isEmpty else {
-                GhostypeLogger.suggestion.info("Withheld a request carrying typing history from the endpoint", metadata: metadata)
+            // live engine to the endpoint in between. Typing history, screen text and learned words
+            // must never leave this Mac, so a request built for a local engine is dropped, not sent.
+            let isBuiltForEndpoint = request.builtForEngine == nil || request.builtForEngine == .openAICompatible
+            guard isBuiltForEndpoint, request.historyExamples.isEmpty else {
+                GhostypeLogger.suggestion.info("Withheld a request built for a local engine from the endpoint", metadata: metadata)
                 return SuggestionResult(
                     generation: request.generation, rawText: "", text: "", latency: 0,
                     suppressionReason: "historyWithheldFromEndpoint"

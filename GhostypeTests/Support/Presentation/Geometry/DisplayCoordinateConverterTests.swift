@@ -25,6 +25,15 @@ final class DisplayCoordinateConverterTests: XCTestCase {
 
     private lazy var primary = display(appKit: CGRect(x: 0, y: 0, width: 1440, height: 900), scale: 2)
 
+    /// With a second display above, the union of screens is taller than the primary; only the
+    /// primary's height places the rect. The flip is its own inverse.
+    func test_flipped_usesThePrimaryDisplaysTop() {
+        let caret = CGRect(x: 100, y: 200, width: 2, height: 20)
+        let flipped = DisplayCoordinateConverter.flipped(caret, primaryDisplayHeight: 900)
+        XCTAssertEqual(flipped, CGRect(x: 100, y: 680, width: 2, height: 20))
+        XCTAssertEqual(DisplayCoordinateConverter.flipped(flipped, primaryDisplayHeight: 900), caret)
+    }
+
     // MARK: - appKitRect(fromCoreGraphicsRect:displays:)
 
     func test_appKitRect_flipsWithinOwningDisplayAbovePrimary() {

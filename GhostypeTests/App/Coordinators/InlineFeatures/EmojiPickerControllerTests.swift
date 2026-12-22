@@ -53,15 +53,29 @@ final class EmojiPickerControllerTests: XCTestCase {
     }
 
     func test_deleteCountComesFromTheFieldsMeasuredRunNotTheTypedLength() {
-        // Host autocorrect (or a dropped keystroke) left only ":smi" in the field even though the
-        // observer saw ":smile". Deleting the typed length would eat two unrelated characters.
-        let harness = makeHarness(precedingText: "hi :smi")
+        // Host autocorrect turned the run into ":smiles"; deleting the typed length would leave a letter.
+        let harness = makeHarness(precedingText: "hi :smiles")
         harness.type(":smile")
 
         harness.controller.observe(InlineFeatureKeys.key(InlineFeatureKeys.tab))
         drainInlineFeatureMainQueue()
 
-        XCTAssertEqual(harness.inserter.calls, [.init(deleteCount: 4, text: "😄")])
+        XCTAssertEqual(harness.inserter.calls, [.init(deleteCount: 7, text: "😄")])
+    }
+
+    /// The field publishes keys late, so a run that is only the start of what was typed is not shorter.
+    func test_laggingFieldStillDeletesEverythingTyped() {
+        let harness = makeHarness(precedingText: "hi :smi")
+        harness.type(":smile")
+        harness.controller.observe(InlineFeatureKeys.key(InlineFeatureKeys.tab))
+        drainInlineFeatureMainQueue()
+        XCTAssertEqual(harness.inserter.calls, [.init(deleteCount: 6, text: "😄")])
+
+        let closing = makeHarness(precedingText: "hi :smile")
+        closing.type(":smile")
+        closing.controller.observe(InlineFeatureKeys.character(":"))
+        drainInlineFeatureMainQueue()
+        XCTAssertEqual(closing.inserter.calls, [.init(deleteCount: 7, text: "😄")], "The closing colon goes too")
     }
 
     func test_deleteCountFallsBackToTypedLengthWhenFieldHasNoQueryRun() {

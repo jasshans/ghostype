@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 
 /// Describes one physical display in both coordinate systems Tabby has to bridge.
 ///
@@ -19,6 +19,14 @@ struct DisplayGeometry: Equatable {
 /// geometry in. That keeps the math testable for external-monitor arrangements that are awkward
 /// to reproduce in CI, such as a secondary display above the primary display.
 enum DisplayCoordinateConverter {
+    /// Converts between AppKit's global space (origin at the primary display's bottom left) and
+    /// CoreGraphics' (origin at its top left); the flip is its own inverse. The primary display alone
+    /// sets the axis: flipping inside the union of all screens is off by however far another display
+    /// reaches above the primary.
+    static func flipped(_ rect: CGRect, primaryDisplayHeight: CGFloat) -> CGRect {
+        CGRect(x: rect.minX, y: primaryDisplayHeight - rect.maxY, width: rect.width, height: rect.height)
+    }
+
     static func appKitRect(
         fromCoreGraphicsRect rect: CGRect,
         displays: [DisplayGeometry]
@@ -106,5 +114,15 @@ enum DisplayCoordinateConverter {
         let intersection = lhs.intersection(rhs)
         guard !intersection.isNull else { return 0 }
         return intersection.width * intersection.height
+    }
+}
+
+extension NSScreen {
+    /// Height of the display that owns the global origin; AppKit lists it first.
+    static var primaryDisplayHeight: CGFloat { screens.first?.frame.height ?? 0 }
+
+    /// Changes whenever a display is connected, removed, resized or moved.
+    static var arrangement: [String] {
+        screens.map { "\($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "") \($0.frame)" }
     }
 }

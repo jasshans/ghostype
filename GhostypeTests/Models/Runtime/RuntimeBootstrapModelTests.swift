@@ -233,6 +233,25 @@ final class RuntimeBootstrapModelTests: XCTestCase {
         }
     }
 
+    /// The second pick used to be ignored while the first was loading.
+    func test_selectModel_aNewPickReplacesTheOneStillLoading() throws {
+        let directory = try makeModelDirectory(filenames: ["alpha.gguf", "beta.gguf", "gamma.gguf"])
+        let model = runOnMainActor { makeModel(modelDirectory: directory, userDefaults: makeUserDefaults()) }
+        for name in ["alpha.gguf", "beta.gguf", "gamma.gguf"] { try removeModelFile(name, in: directory) }
+
+        let done = expectation(description: "both picks returned")
+        done.expectedFulfillmentCount = 2
+        for name in ["beta.gguf", "gamma.gguf"] {
+            Task { @MainActor in
+                await model.selectModel(name)
+                done.fulfill()
+            }
+        }
+        wait(for: [done], timeout: 10)
+
+        runOnMainActor { XCTAssertEqual(model.selectedModelFilename, "gamma.gguf") }
+    }
+
     // MARK: - selectModelWithoutLoading
 
     func test_selectModelWithoutLoading_persistsTheChoiceWithoutStartingTheRuntime() throws {

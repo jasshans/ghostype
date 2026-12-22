@@ -91,8 +91,9 @@ nonisolated struct MacroTriggerStateMachine {
             return Output(actions: [.cancel], consumesKey: false)
 
         case .escape:
+            // No preview on screen means there is nothing of ours to close; the app gets its Esc.
             state = .idle(previousCharacter: nil)
-            return Output(actions: [.cancel], consumesKey: true)
+            return Output(actions: [.cancel], consumesKey: hasInsertableResult)
 
         case .navigate, .focusChanged, .dismissExternally:
             state = .idle(previousCharacter: nil)

@@ -21,6 +21,23 @@ final class DecodeStopPolicyTests: XCTestCase {
 
     /// A budget that runs out inside a word lets decoding finish the word and cuts at the next
     /// whitespace; a budget that ends at a word boundary stops right there.
+    /// Scripts without spaces: characters stand in for words, and any character can end the text.
+    func test_japaneseStopsAtItsSentenceEndAndAtTheBudget() {
+        XCTAssertEqual(
+            DecodeStopPolicy.verdict(accumulated: "明日の会議は三時からです。", tokensGenerated: 8, minimumWords: 4),
+            .sentenceBoundary
+        )
+        XCTAssertNil(DecodeStopPolicy.verdict(accumulated: "はい。", tokensGenerated: 3, minimumWords: 4))
+        XCTAssertEqual(
+            DecodeStopPolicy.wordCompletion(textAtBudget: "明日の会議", accumulated: "明日の会議は", extraTokens: 0),
+            .stop("明日の会議")
+        )
+        XCTAssertEqual(
+            DecodeStopPolicy.wordCompletion(textAtBudget: "내일 회", accumulated: "내일 회", extraTokens: 0),
+            .keepDecoding, "Korean words do end at a space"
+        )
+    }
+
     func test_wordCompletion_finishesOnlyTheWordInProgress() {
         typealias Completion = DecodeStopPolicy.WordCompletion
         let atBudget = "Here it is: https://zoom.us/j/9823"

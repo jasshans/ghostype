@@ -339,6 +339,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// warm the runtime only if the current engine choice needs it.
     private func handleModelDirectoryChange() {
         runtimeModel.refreshAvailableModels()
+        guard !runtimeModel.availableModels.isEmpty else {
+            // The last model was deleted; its mapped file would keep the disk space and memory.
+            runtimeModel.stop()
+            return
+        }
         startRuntimeIfPreferredEngineRequiresIt()
     }
 

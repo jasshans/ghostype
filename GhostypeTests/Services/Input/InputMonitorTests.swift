@@ -40,6 +40,22 @@ final class InputMonitorTests: XCTestCase {
         return { kinds }
     }
 
+    func test_holdingTheToggleHotkeyTogglesOnce() throws {
+        let monitor = makeMonitor()
+        monitor.globalToggleKeyCodeProvider = { Self.backtick }
+        monitor.globalToggleKeyModifiersProvider = { [] }
+        var toggles = 0
+        monitor.onGlobalToggleHotkey = { toggles += 1 }
+        let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: Self.backtick, keyDown: true))
+        event.flags = []
+
+        XCTAssertNil(monitor.handleToggleTap(type: .keyDown, event: event))
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        XCTAssertNil(monitor.handleToggleTap(type: .keyDown, event: event), "Repeats are still swallowed")
+
+        XCTAssertEqual(toggles, 1)
+    }
+
     // MARK: - Observer classification
 
     func test_observerClassifiesKeysByBehavior() {
@@ -58,6 +74,9 @@ final class InputMonitorTests: XCTestCase {
             (InputMonitorKeyEvent(keyCode: 7, flags: .maskCommand), .shortcutMutation, "cmd-X"),
             (InputMonitorKeyEvent(keyCode: 9, flags: .maskCommand), .shortcutMutation, "cmd-V"),
             (InputMonitorKeyEvent(keyCode: 8, characters: "c", flags: .maskCommand), .dismissal, "cmd-C"),
+            (InputMonitorKeyEvent(keyCode: 13, characters: "z", flags: .maskCommand), .shortcutMutation, "cmd-Z on AZERTY"),
+            (InputMonitorKeyEvent(keyCode: 6, characters: "w", flags: .maskCommand), .dismissal, "cmd-W on AZERTY"),
+            (InputMonitorKeyEvent(keyCode: 6, characters: "я", flags: .maskCommand), .shortcutMutation, "cmd-Z on Russian"),
             (InputMonitorKeyEvent(keyCode: 0, characters: "a"), .textMutation, "printable letter"),
             (InputMonitorKeyEvent(keyCode: 49, characters: " "), .textMutation, "space"),
             (InputMonitorKeyEvent(keyCode: 122, characters: "\u{10}"), .other, "control character only"),

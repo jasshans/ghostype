@@ -54,6 +54,23 @@ final class SuggestionSessionReconciliationTests: XCTestCase {
         XCTAssertNil(nextPending)
     }
 
+    /// In a long document capture is a window: each typed character pushes one off the front.
+    func test_reconcile_followsTypingThroughASlidingCaptureWindow() {
+        let document = String((0..<800).map { "word\($0) " }.joined().prefix(4096))
+        let session = GhostypeTestFixtures.activeSession(fullText: " world again", basePrecedingText: document)
+        let live = GhostypeTestFixtures.focusedInputContext(precedingText: String((document + " wor").suffix(4096)))
+        guard case let .valid(advanced, _, _) = SuggestionSessionReconciler.reconcile(
+            session: session, with: live, pendingInsertionConsumedCount: nil
+        ) else { return XCTFail("Typing the suggestion must keep it") }
+        XCTAssertEqual(advanced.remainingText, "ld again")
+
+        XCTAssertNil(SlidingTextWindow.appendedText(live: "ello wor", base: "Hello", maximumAppendedUTF16: 9),
+                     "A short text has no window to slide out of")
+        XCTAssertNil(SlidingTextWindow.appendedText(
+            live: String(document.dropFirst(50)) + String(repeating: "x", count: 50), base: document, maximumAppendedUTF16: 9
+        ), "Losing far more than was typed is another edit")
+    }
+
     func test_reconcile_invalidWhenProcessChanges() {
         let session = GhostypeTestFixtures.activeSession(processIdentifier: 123)
         let liveContext = GhostypeTestFixtures.focusedInputContext(processIdentifier: 456)

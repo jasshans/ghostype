@@ -110,15 +110,16 @@ final class SuggestionInserter {
         }
 
         let utf16CodeUnits = Array(normalized.utf16)
-        suppressionController.registerSyntheticInsertion(expectedKeyDownCount: 1)
-        // Tag the synthetic events so both taps ignore them by identity. The observer also has a
-        // countdown, but the consuming accept tap relies on this marker because these events arrive
-        // with the placeholder `virtualKey: 0`, which would otherwise match an accept key bound to
-        // keyCode 0.
+        // Tag the synthetic events so both taps ignore them by identity. The consuming accept tap
+        // depends on it too: these events arrive with the placeholder `virtualKey: 0`, which would
+        // otherwise match an accept key bound to keyCode 0.
         suppressionController.markSynthetic(keyDownEvent)
         suppressionController.markSynthetic(keyUpEvent)
         keyDownEvent.keyboardSetUnicodeString(stringLength: utf16CodeUnits.count, unicodeString: utf16CodeUnits)
         keyUpEvent.keyboardSetUnicodeString(stringLength: utf16CodeUnits.count, unicodeString: utf16CodeUnits)
+        // The user may still hold the modifier of a custom accept shortcut; our text must not carry it.
+        keyDownEvent.flags = []
+        keyUpEvent.flags = []
         keyDownEvent.post(tap: .cghidEventTap)
         keyUpEvent.post(tap: .cghidEventTap)
         lastErrorMessage = nil
@@ -131,11 +132,8 @@ final class SuggestionInserter {
     /// `Character`s; `SyntheticReplacePlanner.characterCount(ofTrailingUTF16:in:)` converts an AX length. Used by the emoji
     /// picker to replace the literal `:query` (or `:query:`) run with the chosen glyph.
     ///
-    /// All synthetic events are built first, then registered for suppression in a single call, then
-    /// posted. Building before registering means a failed event allocation never leaves a phantom
-    /// suppression token that would swallow the user's next real keystroke. Registering the whole
-    /// burst once means every backspace and the insertion keydown fall inside one suppression window,
-    /// so none of our own deletes are re-observed as user typing.
+    /// All events are built before any is posted, so a failed allocation never leaves the field with
+    /// the old text deleted and nothing inserted.
     func replace(deletingCharacterCount: Int, with text: String) -> Bool {
         let plan = SyntheticReplacePlanner.plan(deletingCharacterCount: deletingCharacterCount, text: text)
         guard !plan.isNoop else {
@@ -173,10 +171,11 @@ final class SuggestionInserter {
         // Tag every synthetic event so the consuming accept tap ignores them by identity, the same way
         // `insert(_:)` does. The insertion event uses the placeholder `virtualKey: 0`, which would
         // otherwise match an accept key bound to keyCode 0 and make the tap swallow our own glyph.
+        // A held accept-shortcut modifier must not reach these: Option+Backspace deletes a whole word.
         for event in events {
             suppressionController.markSynthetic(event)
+            event.flags = []
         }
-        suppressionController.registerSyntheticInsertion(expectedKeyDownCount: plan.totalKeyDownCount)
         for event in events {
             event.post(tap: .cghidEventTap)
         }
@@ -238,7 +237,6 @@ final class SuggestionInserter {
             keyUp.flags = .maskCommand
             suppressionController.markSynthetic(keyDown)
             suppressionController.markSynthetic(keyUp)
-            suppressionController.registerSyntheticInsertion(expectedKeyDownCount: 1)
             keyDown.post(tap: .cgAnnotatedSessionEventTap)
             keyUp.post(tap: .cgAnnotatedSessionEventTap)
             GhostypeLogger.suggestion.debug("Paste committed via synthetic Cmd-V (no Paste menu item found)")
@@ -318,19 +316,12 @@ final class SuggestionInserter {
     }
 }
 
-/// The synthetic key plan for a replace operation, kept pure so the accounting (how many backspaces,
-/// how many suppression tokens) is unit testable without allocating CoreGraphics events. App-hosted
+/// The synthetic key plan for a replace operation, kept pure so the accounting (how many backspaces)
+/// is unit testable without allocating CoreGraphics events. App-hosted
 /// macOS tests can crash in CGEvent allocation/teardown, so the value-level math lives here.
 struct SyntheticReplacePlan: Equatable {
     let backspaceCount: Int
     let insertUTF16: [UInt16]
-
-    /// Number of keydown events the observer tap will see, and therefore the number of suppression
-    /// tokens to arm. The Unicode insertion is a single keydown regardless of how many UTF-16 units
-    /// it carries; keyups are a different event type and are not counted.
-    var totalKeyDownCount: Int {
-        backspaceCount + (insertUTF16.isEmpty ? 0 : 1)
-    }
 
     var isNoop: Bool {
         backspaceCount == 0 && insertUTF16.isEmpty

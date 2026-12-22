@@ -618,8 +618,10 @@ struct FocusSnapshotResolver {
             resolve: {
                 AXHelper.resolveFieldStyle(
                     for: candidate.element,
-                    caretLocation: selection.location,
-                    textLength: textLength
+                    // The range query takes document offsets; `selection` and `textLength` describe the
+                    // captured window, which starts later in a long document.
+                    caretLocation: documentCaret,
+                    textLength: textLength + documentCaret - selection.location
                 )
             }
         )

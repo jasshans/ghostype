@@ -115,9 +115,11 @@ final class MirrorOverlayLayoutTests: XCTestCase {
         let left = makeLayout("left edge test", caret: CGRect(x: 2, y: 500, width: 2, height: 18))
         XCTAssertEqual(left.panelFrame.minX, 12)
 
-        // Bottom: 11 - 29 = -18 is pushed up to the margin.
-        let bottom = makeLayout("near bottom edge", caret: CGRect(x: 500, y: 12, width: 2, height: 18))
-        XCTAssertEqual(bottom.panelFrame.minY, 12)
+        // Bottom: 11 - 29 = -18 would be pushed up onto the caret's own line, so the card goes above it.
+        let caret = CGRect(x: 500, y: 12, width: 2, height: 18)
+        let bottom = makeLayout("near bottom edge", caret: caret)
+        XCTAssertGreaterThanOrEqual(bottom.panelFrame.minY, caret.maxY)
+        XCTAssertLessThan(bottom.panelFrame.minY, caret.maxY + 10)
 
         // Top: 949 - 29 = 920 is pulled down to 900 - 12 - 29 = 859.
         let top = makeLayout("near top edge", caret: CGRect(x: 500, y: 950, width: 2, height: 18))
