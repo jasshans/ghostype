@@ -86,8 +86,8 @@ final class RecentWindowMemoryTests: XCTestCase {
             page.lines.append(.init(text: text, confidence: 1, boundingBox: CGRect(x: x, y: y, width: width, height: 0.02)))
         }
         add("Custom Feeds", x: 0.01, y: 0.5, width: 0.1)
-        for index in 0..<24 {
-            add("An older post number \(index) that somebody wrote about a very different topic on this site today", x: 0.2, y: 0.95 - Double(index) * 0.015, width: 0.5)
+        for index in 0..<30 {
+            add("An older post number \(index) that somebody wrote about a very different topic on this site today", x: 0.2, y: 0.95 - Double(index) * 0.012, width: 0.5)
         }
         add("Get 15 months of the unlimited plan for a much lower price. Your plan includes:", x: 0.2, y: 0.55, width: 0.5)
         add("40 connections", x: 0.22, y: 0.5, width: 0.1)

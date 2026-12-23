@@ -46,7 +46,7 @@ final class PictureTextReader: PictureTextReading {
                 width: picture.width * CGFloat(image.width), height: picture.height * CGFloat(image.height)
             ).integral
             let recognized = try await recognized(pixels, of: image)
-            result.append(recognized.compactMap { line in
+            result.append(Self.withLabels(recognized.compactMap { line in
                 let box = line.boundingBox.map {
                     CGRect(x: picture.minX + $0.minX * picture.width, y: picture.minY + $0.minY * picture.height,
                            width: $0.width * picture.width, height: $0.height * picture.height)
@@ -54,7 +54,7 @@ final class PictureTextReader: PictureTextReading {
                 let text = OCRTextHygiene.clean(lines: [line], fieldText: "", maxChars: 200)
                 guard !text.isEmpty, !published.contains(where: { $0.contains(CGPoint(x: box.midX, y: box.midY)) }) else { return nil }
                 return .init(text: text, confidence: line.confidence, boundingBox: box)
-            })
+            }))
         }
         return result
     }
@@ -78,6 +78,30 @@ final class PictureTextReader: PictureTextReading {
         }
         if let hash { known = Array((known + [(hash, lines)]).suffix(Self.cacheLimit)) }
         return lines
+    }
+
+    /// A big number with its label under it, "~80" over "conversations a day", is one fact. Read row by row,
+    /// a line of such tiles gives all numbers first and then all labels. The label leads, as in a question
+    /// about it: after "80 conversations a day" the model did not finish "how many conversations a day:".
+    nonisolated private static func withLabels(_ lines: [OCRTextHygiene.OCRLine]) -> [OCRTextHygiene.OCRLine] {
+        func letters(_ line: OCRTextHygiene.OCRLine) -> Int { line.text.filter(\.isLetter).count }
+        func hasDigit(_ line: OCRTextHygiene.OCRLine) -> Bool { line.text.contains(where: \.isNumber) }
+        var used = Set<Int>(), joined: [Int: String] = [:]
+        for (index, number) in lines.enumerated() where hasDigit(number) && letters(number) <= 3 {
+            guard let top = number.boundingBox, let label = lines.indices.first(where: { other in
+                guard !used.contains(other), letters(lines[other]) >= 3, !hasDigit(lines[other]),
+                      let under = lines[other].boundingBox else { return false }
+                let gap = top.minY - under.maxY
+                return gap > -top.height / 2 && gap < top.height * 1.5
+                    && (abs(under.minX - top.minX) < 0.02 || abs(under.midX - top.midX) < 0.02)
+            }) else { continue }
+            used.insert(label)
+            joined[index] = lines[label].text + ": " + number.text
+        }
+        return lines.indices.filter { !used.contains($0) }.map { index in
+            let line = lines[index]
+            return .init(text: joined[index] ?? line.text, confidence: line.confidence, boundingBox: line.boundingBox)
+        }
     }
 
     /// A comma in print is easily read as a dot: "$136.275.50" for "$136,275.50".
