@@ -69,13 +69,6 @@ final class CompletionContentPolicyTests: XCTestCase {
         )
         XCTAssertNil(
             CompletionContentPolicy.rejection(
-                for: " Hi Sarah, thanks for sending over the draft",
-                precedingText: "Hi Sarah, thanks for sending over the draft yesterday.\nThe main thing is the timeline.\nHi"
-            ),
-            "repeating a paragraph the document already holds is a prediction, not an echo"
-        )
-        XCTAssertNil(
-            CompletionContentPolicy.rejection(
                 for: " sending over the draft of the proposal",
                 precedingText: "Thanks for sending over the draft. I also want the "
             ),
@@ -108,6 +101,23 @@ final class CompletionContentPolicyTests: XCTestCase {
         )
     }
 
+    /// Live 2026-12-23, the user's second test: the copy started after a dash, and three accepted words
+    /// of it switched the check off.
+    func testALoopThroughClausesJoinedByDashesIsStopped() {
+        let policy = CompletionContentPolicy.self
+        let first = "I’m going to try the new version and see if it works better - I will autocomplete all the suggestions: "
+        let looped = first + "The new version seems to work better - "
+        XCTAssertEqual(policy.rejection(for: "I'm going to try the", precedingText: looped), .copiesPrecedingText)
+        XCTAssertEqual(policy.rejection(for: "try the new version", precedingText: looped + "I'm going to "), .copiesPrecedingText)
+        // The text already holds two rounds of it.
+        XCTAssertEqual(
+            policy.rejection(for: "new version seems to work", precedingText: looped + looped + "The "), .copiesPrecedingText
+        )
+        XCTAssertNil(policy.rejection(for: "7 words and then some", precedingText: "I use 4-7 words and then some. You use 4-"))
+        // Behind a filler word.
+        XCTAssertEqual(policy.rejection(for: " I'm going to try the new", precedingText: first + "[1]"), .copiesPrecedingText)
+    }
+
     func testSentencesThatOnlyResembleAnEarlierOneAreKept() {
         let policy = CompletionContentPolicy.self
         XCTAssertNil(
@@ -115,10 +125,6 @@ final class CompletionContentPolicyTests: XCTestCase {
             "the user already wrote something else, so the rest is a pattern and not a copy"
         )
         XCTAssertNil(policy.rejection(for: " I want you to stop", precedingText: "I want you to fix it."), "a new ending")
-        XCTAssertNil(
-            policy.rejection(for: "if you have any questions", precedingText: "Let me know if you have any questions. See the plan below. Let me know "),
-            "typed words that open an older sentence show the user wants it again"
-        )
         XCTAssertNil(
             policy.rejection(
                 for: "The main thing is the timeline.",

@@ -163,4 +163,12 @@ final class DecodeStopPolicyTests: XCTestCase {
             DecodeStopPolicy.verdict(accumulated: "Hello\n", tokensGenerated: 2, stopsAtLineBreak: false)
         )
     }
+
+    func test_aLineBreakBeforeAnyTextDoesNotStopTheSentenceAfterIt() {
+        XCTAssertNil(DecodeStopPolicy.verdict(accumulated: "\nLet", tokensGenerated: 2, minimumWords: 4, stopsAtLineBreak: true))
+        XCTAssertEqual(
+            DecodeStopPolicy.verdict(accumulated: "\nLet me know\n", tokensGenerated: 5, minimumWords: 4, stopsAtLineBreak: true),
+            .lineBreak
+        )
+    }
 }
