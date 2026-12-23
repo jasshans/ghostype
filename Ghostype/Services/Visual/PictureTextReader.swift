@@ -46,7 +46,7 @@ final class PictureTextReader: PictureTextReading {
                 width: picture.width * CGFloat(image.width), height: picture.height * CGFloat(image.height)
             ).integral
             let recognized = try await recognized(pixels, of: image)
-            result.append(Self.withLabels(recognized.compactMap { line in
+            result.append(Self.withRows(Self.withLabels(recognized.compactMap { line in
                 let box = line.boundingBox.map {
                     CGRect(x: picture.minX + $0.minX * picture.width, y: picture.minY + $0.minY * picture.height,
                            width: $0.width * picture.width, height: $0.height * picture.height)
@@ -54,7 +54,7 @@ final class PictureTextReader: PictureTextReading {
                 let text = OCRTextHygiene.clean(lines: [line], fieldText: "", maxChars: 200)
                 guard !text.isEmpty, !published.contains(where: { $0.contains(CGPoint(x: box.midX, y: box.midY)) }) else { return nil }
                 return .init(text: text, confidence: line.confidence, boundingBox: box)
-            }))
+            })))
         }
         return result
     }
@@ -101,6 +101,30 @@ final class PictureTextReader: PictureTextReading {
         return lines.indices.filter { !used.contains($0) }.map { index in
             let line = lines[index]
             return .init(text: joined[index] ?? line.text, confidence: line.confidence, boundingBox: line.boundingBox)
+        }
+    }
+
+    /// The amounts to the right of a name in a table belong to it: "Income tax: -40.00 480.00".
+    nonisolated private static func withRows(_ lines: [OCRTextHygiene.OCRLine]) -> [OCRTextHygiene.OCRLine] {
+        func isAmount(_ line: OCRTextHygiene.OCRLine) -> Bool {
+            line.text.contains(where: \.isNumber) && line.text.filter(\.isLetter).count <= 3
+        }
+        var rows: [Int: [Int]] = [:]
+        for index in lines.indices where isAmount(lines[index]) {
+            guard let amount = lines[index].boundingBox else { continue }
+            // The nearest name to the left on the same height.
+            let name = lines.indices.filter { other in
+                guard !isAmount(lines[other]), let box = lines[other].boundingBox, box.maxX <= amount.minX else { return false }
+                return abs(box.midY - amount.midY) < min(box.height, amount.height) / 2
+            }.max { lines[$0].boundingBox!.maxX < lines[$1].boundingBox!.maxX }
+            if let name { rows[name, default: []].append(index) }
+        }
+        let used = Set(rows.values.joined())
+        return lines.indices.filter { !used.contains($0) }.map { index in
+            let line = lines[index]
+            guard let amounts = rows[index]?.sorted(by: { lines[$0].boundingBox!.minX < lines[$1].boundingBox!.minX }) else { return line }
+            let text = line.text + ": " + amounts.map { lines[$0].text }.joined(separator: " ")
+            return .init(text: text, confidence: line.confidence, boundingBox: line.boundingBox)
         }
     }
 

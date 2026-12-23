@@ -288,6 +288,13 @@ final class SuggestionCoordinator: ObservableObject {
         schedulePredictionForCurrentFocusIfPossible(matching: identity)
     }
 
+    /// The page just left was read after this field was prepared. Read it into the model now, or the first
+    /// letter waits for it. A suggestion still being written goes first.
+    func handleRecentWindowRemembered() {
+        guard let live = focusModel.snapshot.context else { return }
+        if case .idle = state { prewarmEngineForCurrentField(rawContext: live) } else { prewarmBehindVisibleSuggestion(rawContext: live) }
+    }
+
     /// Reading a changed prompt stops whatever the model is still writing, and the words it had by then
     /// would count as its whole answer. So this waits while the suggestion or its continuation is not
     /// finished; the next request then reads the new screen text itself.

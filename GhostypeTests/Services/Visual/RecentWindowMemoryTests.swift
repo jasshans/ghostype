@@ -222,6 +222,9 @@ final class RecentWindowMemoryTests: XCTestCase {
             ("private window", mail, window(title: "Bank - Mail (Anonym)"), nil),
             ("Safari private window", mail, window(title: "Start Page, Private Browsing"), nil),
             ("browser that does not mark private windows", arc, window(), nil),
+            ("browser that gave no address", .init(
+                processIdentifier: 908, bundleIdentifier: "com.google.Chrome", name: "Google Chrome", isBrowser: true
+            ), window(), nil),
             ("untitled web page", mail, window(title: nil, urls: ["https://example.com"]), nil),
             ("disabled site", mail, window(urls: ["https://blocked.example/inbox"]), "https://blocked.example/inbox")
         ]

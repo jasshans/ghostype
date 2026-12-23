@@ -406,6 +406,7 @@ final class GhostypeAppEnvironment {
                 suggestionCoordinator?.synonymDisabledReason(focusSnapshot: snapshot) ?? "Ghostype is not running."
             }
         )
+        recentWindowMemory.onRemembered = { [weak suggestionCoordinator] in suggestionCoordinator?.handleRecentWindowRemembered() }
         synonymController.onModelUsed = { [weak suggestionCoordinator] in suggestionCoordinator?.prewarmFocusedField() }
         // One coordinator fans every keystroke out to the inline-command controllers and owns the
         // input monitor's single capture decider and interception flag, which the `:`, `/` and
