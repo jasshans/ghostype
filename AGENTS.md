@@ -396,5 +396,7 @@ failure and distinguish a successful build-for-testing step from actual test exe
 - The worktree may already contain user edits. Never revert unrelated changes.
 - Before editing, inspect `git status -sb` and the relevant files.
 - Keep commits scoped. Do not silently include unrelated dirty files.
+- When a commit changes something users notice, add a `Release-note:` line in plain words to its
+  message. It is published as is; see "Release notes" in `RELEASING.md`.
 - Avoid destructive commands such as `git reset --hard` or `git checkout --` unless the user
   explicitly asks for that operation.
