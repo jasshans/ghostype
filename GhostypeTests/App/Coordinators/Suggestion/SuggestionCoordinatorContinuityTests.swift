@@ -385,7 +385,7 @@ final class SuggestionCoordinatorContinuityTests: XCTestCase {
         rig.coordinator.schedulePrediction()
         await waitUntil { gate.isWaiting }
 
-        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .dismissal))
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .dismissal, keyCode: 53))
         XCTAssertNil(rig.coordinator.preparedContinuation)
         XCTAssertNil(rig.interactionState.activeSession)
 

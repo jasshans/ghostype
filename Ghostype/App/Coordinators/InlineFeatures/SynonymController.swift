@@ -58,6 +58,9 @@ final class SynonymController {
     /// "w", "wo", "wor", ...) asks once for the final word rather than once per letter.
     static let settleNanoseconds: UInt64 = 250_000_000
 
+    /// Runs after the model answered: its cache then holds the synonym prompt instead of the field's.
+    var onModelUsed: (() -> Void)?
+
     /// True while the numbered list is on screen; this is when digit keys belong to the feature.
     var isCapturing: Bool { !choices.isEmpty }
 
@@ -110,6 +113,7 @@ final class SynonymController {
             guard !Task.isCancelled, let engine = self?.engine else { return }
             let request = SelectedWordSynonyms.request(for: next.word, in: field)
             let result = try? await engine.generateSuggestion(for: request)
+            if !Task.isCancelled { self?.onModelUsed?() }
             // Stale-result guard: the selection may have changed while the engine worked. Cancellation
             // covers most of that, but an engine that ignores it still must not show an old list.
             // Present at the caret as it is now, not as it was when the selection was first

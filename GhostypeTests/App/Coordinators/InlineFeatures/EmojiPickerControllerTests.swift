@@ -74,12 +74,6 @@ final class EmojiPickerControllerTests: XCTestCase {
         harness.controller.observe(InlineFeatureKeys.key(InlineFeatureKeys.tab))
         drainInlineFeatureMainQueue()
         XCTAssertEqual(harness.inserter.calls, [.init(deleteCount: 6, text: "😄")])
-
-        let closing = makeHarness(precedingText: "hi :smile")
-        closing.type(":smile")
-        closing.controller.observe(InlineFeatureKeys.character(":"))
-        drainInlineFeatureMainQueue()
-        XCTAssertEqual(closing.inserter.calls, [.init(deleteCount: 7, text: "😄")], "The closing colon goes too")
     }
 
     func test_deleteCountFallsBackToTypedLengthWhenFieldHasNoQueryRun() {
@@ -119,6 +113,36 @@ final class EmojiPickerControllerTests: XCTestCase {
 
         XCTAssertEqual(harness.inserter.calls, [.init(deleteCount: 7, text: "😄")])
         XCTAssertEqual(harness.usage.recorded, ["smile"])
+    }
+
+    /// Slack turns `:smile:` into its own emoji; ten backspaces then ate the words before it.
+    func test_closingColonLeavesAnEmojiTheAppAlreadyMadeAlone() {
+        let harness = makeHarness(precedingText: "great work :smile")
+        harness.type(":smile")
+        harness.controller.observe(InlineFeatureKeys.character(":"))
+        drainInlineFeatureMainQueue()
+        XCTAssertTrue(harness.inserter.calls.isEmpty, "The field does not show the closing colon yet")
+
+        harness.focus.publish(precedingText: "great work 😄", isSecure: false, focusChangeSequence: 1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue(harness.inserter.calls.isEmpty)
+    }
+
+    func test_closingColonWaitsForAFieldThatShowsItLate() {
+        let harness = makeHarness(precedingText: "hi :smile")
+        harness.type(":smile")
+        harness.controller.observe(InlineFeatureKeys.character(":"))
+        drainInlineFeatureMainQueue()
+        harness.focus.publish(precedingText: "hi :smile:", isSecure: false, focusChangeSequence: 1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(harness.inserter.calls, [.init(deleteCount: 7, text: "😄")])
+    }
+
+    func test_theSpaceAfterAnEmoticonIsOrdinaryTyping() {
+        let harness = makeHarness(precedingText: "Thanks :D ")
+        harness.type(":D")
+        XCTAssertFalse(harness.controller.observe(InlineFeatureKeys.character(" ")))
+        XCTAssertFalse(harness.panel.isVisible)
     }
 
     func test_closingColonWithNoMatchLeavesLiteralTextUntouched() {

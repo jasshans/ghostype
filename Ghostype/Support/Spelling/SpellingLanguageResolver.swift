@@ -57,6 +57,31 @@ nonisolated struct SpellingLanguageResolver: Sendable {
         return best.key
     }
 
+    /// The finished words before the caret that language detection looks at.
+    static func completedText(_ precedingText: String) -> String {
+        let recent = precedingText.suffix(maximumContextCharacters)
+        let unfinished = CaretWordContext.unfinishedWord(in: precedingText)?.count ?? 0
+        return recent.dropLast(unfinished).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// True when `sample` is clearly in a language without an enabled dictionary. Languages the user
+    /// listed settle it within two words; an unlisted one needs a longer text and more certainty.
+    static func isUnsupported(
+        _ sample: String, enabledLanguages: [SpellingDictionaryLanguage], userLanguages: [String]
+    ) -> Bool {
+        let enabled = Set(enabledLanguages.map(\.naturalLanguage))
+        guard !enabled.isEmpty, sample.contains(where: \.isWhitespace) else { return false }
+        let listed = Set(LanguageCatalog.commonLanguages.filter { userLanguages.contains($0.name) }
+            .map { NLLanguage(rawValue: String($0.code.prefix(2))) })
+        let recognizer = NLLanguageRecognizer()
+        let isListed = !listed.subtracting(enabled).isEmpty
+        if isListed { recognizer.languageConstraints = Array(listed.union(enabled)) }
+        guard isListed || sample.count >= 20 else { return false }
+        recognizer.processString(sample)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first else { return false }
+        return !enabled.contains(best.key) && best.value >= (isListed ? minimumConfidence : 0.8)
+    }
+
     /// Removes the known typo from the end so a malformed current word cannot outweigh the valid
     /// sentence before it. When no earlier context exists, the word itself remains useful for
     /// script-distinct languages such as Hebrew and Russian.

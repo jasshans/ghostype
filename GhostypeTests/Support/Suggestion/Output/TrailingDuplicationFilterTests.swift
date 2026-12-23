@@ -98,4 +98,13 @@ final class TrailingDuplicationFilterTests: XCTestCase {
             TrailingDuplicationFilter.duplicatesTrailingText("良い天気", trailingText: "良い天気ですね")
         )
     }
+
+    func test_aWordThatOnlyResemblesTheNextLineIsKept() {
+        for (completion, next) in [("best", "\n\nBest regards, Sam"), ("the team", "\nThe next steps are below."),
+                                   ("your", "\nYou can find mine here."), ("marți", "\nMarți avem ședință.")] {
+            XCTAssertFalse(TrailingDuplicationFilter.duplicatesTrailingText(completion, trailingText: next), completion)
+        }
+        XCTAssertTrue(TrailingDuplicationFilter.duplicatesTrailingText("best regards", trailingText: "\nBest regards, Sam"))
+        XCTAssertTrue(TrailingDuplicationFilter.duplicatesTrailingText("best", trailingText: " best of all"))
+    }
 }

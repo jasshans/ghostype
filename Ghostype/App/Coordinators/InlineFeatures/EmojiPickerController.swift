@@ -53,6 +53,9 @@ final class EmojiPickerController {
     private var boundaryFocusSequence: UInt64?
     private var lastCaretRect: CGRect?
     private var pendingDecision: PendingDecision?
+    /// Waits for the field to show the closing colon; 15 checks of 20 ms cover slow web apps.
+    private var closingColonTask: Task<Void, Never>?
+    private static let closingColonChecks = 15
     private var longPauseTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
 
@@ -116,6 +119,7 @@ final class EmojiPickerController {
     }
 
     func stop() {
+        closingColonTask?.cancel()
         cancelCapture()
         cancellables.removeAll()
     }
@@ -134,6 +138,7 @@ final class EmojiPickerController {
             return false
         }
 
+        closingColonTask?.cancel()
         resyncIdleBoundary()
         let wasCapturing = machine.isCapturing
         let output = machine.reduce(triggerInput(for: event), selectableMatchCount: matches.count)
@@ -146,6 +151,8 @@ final class EmojiPickerController {
         // the decider falls through to the suggestion accept path.
         let involved = wasCapturing || machine.isCapturing
         pendingDecision = involved ? PendingDecision(keyCode: event.keyCode, consume: output.consumesKey) : nil
+        // The space after ":D" or a lone "/" only closed the panel: for suggestions it is ordinary typing.
+        if output.actions == [.cancel], event.kind == .textMutation, !event.characters.isEmpty { return false }
         return involved
     }
 
@@ -309,8 +316,9 @@ final class EmojiPickerController {
         scheduleReplaceEmojiQuery(with: glyph, typed: typed, focusSequence: focusSequence)
     }
 
-    /// Mode B: the passed-through closing `:`. The field will hold `:query:` once the colon lands, so
-    /// defer one runloop tick, then measure and replace the whole run (EMOJI.md §3.2, §5.5).
+    /// Mode B: the passed-through closing `:`. Slack and others turn `:query:` into their own emoji at
+    /// this key, and deleting the typed length then ate the text before it. So the run is replaced only
+    /// once the field shows it, and left alone when it never does or the user types on.
     private func commitClosingColon() {
         let query = currentQuery
         let match = bestMatchForClosingColon(query: query)
@@ -319,7 +327,19 @@ final class EmojiPickerController {
         teardownCapture()
         guard let match else { return }   // no match: leave the literal ":query:" untouched
         recordUsage(for: match)
-        scheduleReplaceEmojiQuery(with: match.glyph, typed: typed, focusSequence: focusSequence)
+        // A second emoji may follow the glyph directly, before the field stops showing the query.
+        machine.reset(previousCharacter: " ")
+        closingColonTask = Task { [weak self] in
+            for _ in 0..<Self.closingColonChecks {
+                guard !Task.isCancelled, let self else { return }
+                if self.focusModel.snapshot.context?.precedingText.lowercased().hasSuffix(typed.lowercased()) == true {
+                    self.replaceEmojiQuery(with: match.glyph, typed: typed, focusSequence: focusSequence)
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                if !Task.isCancelled { self.focusModel.refreshNow() }
+            }
+        }
     }
 
     /// Records a committed emoji against the user's usage history, keyed by its base primary alias so

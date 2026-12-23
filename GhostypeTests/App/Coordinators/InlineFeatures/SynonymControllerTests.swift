@@ -31,6 +31,7 @@ final class SynonymControllerTests: XCTestCase {
         XCTAssertEqual(rig.monitor.captureActiveCalls.last, true)
         XCTAssertEqual(rig.engine.requests.count, 1)
         XCTAssertTrue(rig.engine.requests[0].prompt.hasSuffix("Synonyms for happy:"))
+        XCTAssertEqual(XCTWaiter().wait(for: [rig.modelUses], timeout: 1), .completed)
     }
 
     func test_digitIsConsumedAndTypesTheChoiceOverTheSelection() {
@@ -126,6 +127,7 @@ final class SynonymControllerTests: XCTestCase {
         let panel: InlineFeaturePreviewPanelStub
         let engine: RigSuggestionEngine
         let coordinator: InlineCommandCoordinator
+        let modelUses = XCTestExpectation(description: "the field's prompt goes back into the model")
 
         init(disabledReason: String?) {
             // Locals first: `self` cannot be read until every stored property is initialized.
@@ -169,6 +171,7 @@ final class SynonymControllerTests: XCTestCase {
                 engine: engine,
                 disabledReason: { _ in disabledReason }
             )
+            synonyms.onModelUsed = { [modelUses] in modelUses.fulfill() }
             coordinator = InlineCommandCoordinator(emoji: emoji, macro: macro, synonyms: synonyms, inputMonitor: monitor)
             coordinator.start()
         }
