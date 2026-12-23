@@ -82,7 +82,7 @@ nonisolated struct AppTextReader: AppTextReading {
 nonisolated private final class AppTextWalk {
     private static let timeLimit: TimeInterval = 0.15
     /// Nobody waits for the page that was left, and a long article takes this long.
-    private static let pageTimeLimit: TimeInterval = 0.4
+    private static let pageTimeLimit: TimeInterval = 0.6
     /// Per element, so one stuck view costs a part of the time limit instead of all of it.
     private static let messagingTimeout: Float = 0.05
     /// Children of a long list outside the window: after this many in a row the rest is not visible either.
@@ -128,7 +128,7 @@ nonisolated private final class AppTextWalk {
         if aroundFocus {
             guard let focused else { return nil }
             fragments = surroundings(of: focused, window: window, clip: frame)
-        } else if let middle = middle(of: frame, in: app, window: window), let info = node(middle) {
+        } else if let middle = middle(of: frame, in: app, window: window), let info = node(middle, timeout: timeLeft) {
             // First of all: no address, no check against the sites that are off.
             urls = addresses(above: middle, window: window)
             let own = text(of: info, element: middle, clip: frame, newestFirst: false)
@@ -152,12 +152,16 @@ nonisolated private final class AppTextWalk {
     private func middle(of frame: CGRect, in app: AXUIElement, window: AXUIElement) -> AXUIElement? {
         var fallback: AXUIElement?
         for (across, down) in [(0.5, 0.5), (0.4, 0.45), (0.5, 0.6), (0.4, 0.35), (0.5, 0.7), (0.6, 0.4)] {
-            var found: AXUIElement?
             let position = CGPoint(x: frame.minX + frame.width * across, y: frame.minY + frame.height * down)
-            guard AXUIElementCopyElementAtPosition(app, Float(position.x), Float(position.y), &found) == .success, let found,
-                  element(kAXWindowAttribute, of: found).map({ CFEqual($0, window) }) == true else { continue }
-            if attribute(kAXRoleAttribute, of: found) as? String == kAXStaticTextRole { return found }
-            fallback = fallback ?? found
+            // Chrome guesses at first, often the list of all comments, and knows the paragraph a moment later.
+            for pause: UInt32 in [0, 20_000] {
+                usleep(pause)
+                var found: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(app, Float(position.x), Float(position.y), &found) == .success, let found,
+                      element(kAXWindowAttribute, of: found).map({ CFEqual($0, window) }) == true else { break }
+                if attribute(kAXRoleAttribute, of: found) as? String == kAXStaticTextRole { return found }
+                fallback = fallback ?? found
+            }
         }
         return fallback
     }
@@ -194,9 +198,7 @@ nonisolated private final class AppTextWalk {
         var current = focused
         var inner = node(focused)?.frame ?? .null
         for _ in 0..<100 where !isOutOfTime && !CFEqual(current, window) {
-            // A list of hundreds of comments takes longer to answer than one paragraph.
-            let left = max(0.01, deadline - ProcessInfo.processInfo.systemUptime)
-            guard let parent = element(kAXParentAttribute, of: current), let info = node(parent, timeout: Float(left)) else { break }
+            guard let parent = element(kAXParentAttribute, of: current), let info = node(parent, timeout: timeLeft) else { break }
             let index = info.children.firstIndex { CFEqual($0, current) } ?? info.children.count
             let bounds = clipped(clip, by: info)
             let before = collect(Array(info.children[..<index]), clip: bounds, newestFirst: true, besideVisible: own != nil)
@@ -263,6 +265,9 @@ nonisolated private final class AppTextWalk {
         guard Self.clippingRoles.contains(info.role), let frame = info.frame, frame.intersects(clip) else { return clip }
         return frame.intersection(clip)
     }
+
+    /// For a list of hundreds of comments, which takes longer to answer than one paragraph.
+    private var timeLeft: Float { Float(max(0.01, deadline - ProcessInfo.processInfo.systemUptime)) }
 
     private var isOutOfTime: Bool { ProcessInfo.processInfo.systemUptime >= deadline }
 
