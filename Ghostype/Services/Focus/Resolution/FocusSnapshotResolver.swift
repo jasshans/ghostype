@@ -529,6 +529,7 @@ struct FocusSnapshotResolver {
         }
         guard let window else { return nil }
         return AXHelper.stringValue(for: kAXTitleAttribute as CFString, on: window)
+            .map(SurfaceContextComposer.titleWithoutBadges)
     }
 
     /// Why a field Ghostype can read is still one it must not complete in, or nil when it may: a

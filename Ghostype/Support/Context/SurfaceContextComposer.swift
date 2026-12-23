@@ -157,6 +157,24 @@ nonisolated enum SurfaceContextComposer {
         return String(title.prefix(maxTitleLength))
     }
 
+    /// The title without the parts an app changes on its own: unread counters and badges (Slack, Gmail,
+    /// WhatsApp, Teams...) and macOS's "Edited" mark. A changed title reads as another conversation, so
+    /// a message arriving elsewhere would drop the ghost, read the screen again and restart the prompt.
+    static func titleWithoutBadges(_ title: String) -> String {
+        guard let badges else { return title }
+        let bare = badges.stringByReplacingMatches(
+            in: title, range: NSRange(title.startIndex..., in: title), withTemplate: ""
+        )
+        return bare.isEmpty ? title : bare
+    }
+
+    /// In order: "(3) ", "[3] ", "* ", "! " or "• " at the start; " - 2 new items"; the count in
+    /// "Inbox (12) - "; " — Edited" at the end. A number at the very end stays: it names "Report (2)".
+    private static let badges = try? NSRegularExpression(pattern:
+        #"^\s*(?:[(\[]\d[\d.,]*\+?[)\]]|[*!•●])\s+|\s+[-–|]\s+\d+\+?\s+new\s+(?:item|message|notification)s?\b"#
+            + #"|\s\(\d[\d.,]*\+?\)(?=\s[-–|]\s)|\s—\sEdited$"#
+    )
+
     private static func sanitizedPlaceholder(_ rawPlaceholder: String?) -> String? {
         guard let placeholder = nonEmptyCleaned(rawPlaceholder) else { return nil }
         return String(placeholder.prefix(maxPlaceholderLength))
