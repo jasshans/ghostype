@@ -141,9 +141,9 @@ struct SpeedPaneView: View {
                 SettingsRowLabel(
                     title: "Remember the window you just left",
                     description: "Read an email and switch to Slack, or go from one chat to another, and suggestions can " +
-                        "still use what you left. Kept in memory for ten minutes, never saved. Skips password managers, " +
-                        "private browser windows, browsers that do not mark those clearly (such as Firefox and Arc), " +
-                        "terminals, code editors, and apps where Ghostype is off.",
+                        "still use what you left, words inside pictures included. Kept in memory for ten minutes, never " +
+                        "saved. Skips password managers, private browser windows, browsers that do not mark those " +
+                        "clearly (such as Firefox and Arc), terminals, code editors, and apps where Ghostype is off.",
                     tradeoff: "Used only when there is room left in the prompt.",
                     systemImage: "macwindow.on.rectangle"
                 )

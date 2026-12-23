@@ -102,7 +102,7 @@ final class ScreenshotContextGeneratorTests: XCTestCase {
         XCTAssertEqual(first.text, second.text, "A cache hit must produce the same excerpt as a fresh OCR.")
     }
 
-    func test_generateContext_cacheHoldsTheSixMostRecentCrops() async throws {
+    func test_generateContext_cacheHoldsTheFourMostRecentCrops() async throws {
         let extractor = CountingTextExtractor(extracted: extracted(text: Self.meaningfulLine))
         let capture = RecordingScreenshotCapture(image: makeImage())
         let generator = ScreenshotContextGenerator(
@@ -117,16 +117,16 @@ final class ScreenshotContextGeneratorTests: XCTestCase {
             _ = try await generator.generateContext(for: makeSnapshot())
         }
 
-        for width in 1...7 {
+        for width in 1...5 {
             try await generate(width: width)
         }
-        XCTAssertEqual(extractor.extractionCount, 7, "Distinct pixels always miss")
+        XCTAssertEqual(extractor.extractionCount, 5, "Distinct pixels always miss")
 
         try await generate(width: 1)
-        XCTAssertEqual(extractor.extractionCount, 8, "The oldest crop was evicted by the seventh entry")
+        XCTAssertEqual(extractor.extractionCount, 6, "The oldest crop was evicted by the fifth entry")
 
-        try await generate(width: 7)
-        XCTAssertEqual(extractor.extractionCount, 8, "Recent crops stay cached")
+        try await generate(width: 5)
+        XCTAssertEqual(extractor.extractionCount, 6, "Recent crops stay cached")
     }
 
     // MARK: - Focused field exclusion

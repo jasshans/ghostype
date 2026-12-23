@@ -194,7 +194,8 @@ final class GhostypeAppEnvironment {
         }
         let clipboardContextProvider = ClipboardContextProvider()
         let clipboardRelevanceFilter = ClipboardRelevanceFilter()
-        let screenshotContextGenerator = ScreenshotContextGenerator(appTextReader: AppTextReader())
+        let pictureReader = PictureTextReader()
+        let screenshotContextGenerator = ScreenshotContextGenerator(appTextReader: AppTextReader(), pictureReader: pictureReader)
         let visualContextCoordinator = VisualContextCoordinator(
             screenshotContextGenerator: screenshotContextGenerator,
             screenRecordingPermissionProvider: { permissionManager.screenRecordingGranted }
@@ -312,8 +313,14 @@ final class GhostypeAppEnvironment {
 
         let recentWindowMemory = Self.makeRecentWindowMemory(
             suggestionSettings: suggestionSettings, permissionManager: permissionManager,
-            lowPowerModeMonitor: lowPowerModeMonitor, isTestHost: isTestHost
+            lowPowerModeMonitor: lowPowerModeMonitor, pictureReader: pictureReader, isTestHost: isTestHost
         )
+        recentWindowMemory.isTyping = { [weak focusModel] in focusModel?.snapshot.context != nil }
+        let onPointerDown = inputMonitor.onPointerDown
+        inputMonitor.onPointerDown = { [weak recentWindowMemory] point in
+            onPointerDown?(point)
+            recentWindowMemory?.clicked()
+        }
         visualContextCoordinator.onConversationLeft = { [weak recentWindowMemory] field, screen, written in
             recentWindowMemory?.left(field, screen: screen, written: written)
         }
@@ -512,9 +519,11 @@ final class GhostypeAppEnvironment {
     /// screen text, so no other window is read there either.
     private static func makeRecentWindowMemory(
         suggestionSettings: SuggestionSettingsModel, permissionManager: PermissionManager,
-        lowPowerModeMonitor: LowPowerModeMonitor, isTestHost: Bool
+        lowPowerModeMonitor: LowPowerModeMonitor, pictureReader: PictureTextReader, isTestHost: Bool
     ) -> RecentWindowMemory {
-        let memory = RecentWindowMemory(reader: AppTextReader()) { [weak suggestionSettings, weak permissionManager] bundle, urls in
+        let memory = RecentWindowMemory(
+            reader: AppTextReader(), pictureReader: pictureReader
+        ) { [weak suggestionSettings, weak permissionManager] bundle, urls in
             guard let settings = suggestionSettings?.snapshot, permissionManager?.screenRecordingGranted == true,
                   SpeedSettings.isRecentWindowEnabled(.standard) else { return false }
             let isOffToSavePower = settings.isLowPowerModeAutoDisableEnabled && lowPowerModeMonitor.isLowPowerModeEnabled
