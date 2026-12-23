@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import Ghostype
 
@@ -637,7 +638,13 @@ private final class EndpointStubURLProtocol: URLProtocol {
     nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
     nonisolated(unsafe) static var holdRequests = false
     nonisolated(unsafe) static var onStart: (() -> Void)?
-    nonisolated(unsafe) static var onStop: (() -> Void)?
+    /// Locked because URLSession also stops a request it has finished, on its own thread, which can
+    /// be while `tearDown` clears this.
+    static var onStop: (@Sendable () -> Void)? {
+        get { stopHandler.withLock { $0 } }
+        set { stopHandler.withLock { $0 = newValue } }
+    }
+    private static let stopHandler = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

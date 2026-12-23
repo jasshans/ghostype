@@ -97,6 +97,8 @@ final class MacroController {
 
         let involved = wasCapturing || machine.isCapturing
         pendingDecision = involved ? PendingDecision(keyCode: event.keyCode, consume: output.consumesKey) : nil
+        // The space after ":D" or a lone "/" only closed the panel: for suggestions it is ordinary typing.
+        if output.actions == [.cancel], event.kind == .textMutation, !event.characters.isEmpty { return false }
         return involved
     }
 

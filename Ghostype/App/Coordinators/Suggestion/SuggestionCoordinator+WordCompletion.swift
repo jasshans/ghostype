@@ -14,7 +14,7 @@ extension SuggestionCoordinator {
             let following = String(prediction.dropFirst(visibleText.count))
             if case .show = CompletionSeamGuard.presentation(
                 precedingText: context.precedingText + visibleText + " ", completion: following,
-                isFinal: isFinal, spellingAssessment: { self.completionSpellingAssessment(for: $0) }
+                isFinal: isFinal, seenText: latestRequestPrompt, spellingAssessment: { self.completionSpellingAssessment(for: $0) }
             ) { buffered = prediction }
         }
         if !isFinal {
@@ -41,6 +41,7 @@ extension SuggestionCoordinator {
         let knownReferences = knownReferenceWords(context: context)
         return CompletionSeamGuard.presentation(
             precedingText: context.precedingText, completion: text, isFinal: isFinal,
+            repairsMissingSpace: settingsSnapshot.selectedEngine != .llamaOpenSource, seenText: latestRequestPrompt,
             spellingAssessment: { word in
                 if knownReferences.contains(word.lowercased()) { return .known }
                 if let cached = self.suggestionStreamingState.spellingAssessments[word] { return cached }
@@ -79,9 +80,23 @@ extension SuggestionCoordinator {
         let languages = SpellingDictionaryCatalog.languages(for: settingsSnapshot.enabledSpellingDictionaryCodes)
         let language = spellingLanguageResolver.resolve(precedingText: context.precedingText,
                                                        currentWord: prefix, enabledLanguages: languages)
-        let candidates = language.map { symSpellCorrector.completionCandidates(for: prefix, language: $0) } ?? []
+        let isUnsupported = isWritingWithoutDictionary(context.precedingText)
+        let candidates = isUnsupported ? [] : language.map { symSpellCorrector.completionCandidates(for: prefix, language: $0) } ?? []
         return WordCompletionFallback.suffix(for: prefix, references: completionReferenceWords(context: context),
                                              dictionaryCandidates: candidates)
+    }
+
+    /// True when the text is in a language none of the enabled dictionaries cover, where their verdicts
+    /// are wrong: Romanian typed without diacritics got "stiu" corrected to "stir".
+    func isWritingWithoutDictionary(_ precedingText: String) -> Bool {
+        let sample = SpellingLanguageResolver.completedText(precedingText)
+        if let memo = unsupportedLanguageMemo, memo.sample == sample { return memo.isUnsupported }
+        let isUnsupported = SpellingLanguageResolver.isUnsupported(
+            sample,
+            enabledLanguages: SpellingDictionaryCatalog.languages(for: settingsSnapshot.enabledSpellingDictionaryCodes),
+            userLanguages: settingsSnapshot.responseLanguages)
+        unsupportedLanguageMemo = (sample, isUnsupported)
+        return isUnsupported
     }
 
     func wasDismissed(_ text: String, context: FocusedInputContext) -> Bool {

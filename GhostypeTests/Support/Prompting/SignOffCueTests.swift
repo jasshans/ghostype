@@ -7,7 +7,7 @@ final class SignOffCueTests: XCTestCase {
     func test_closingLineWithTheCaretAfterItsComma() {
         XCTAssertTrue(SignOffCue.precedesSignature("see you Friday.\nBest,"))
         XCTAssertTrue(SignOffCue.precedesSignature("Thanks again,"))
-        XCTAssertTrue(SignOffCue.precedesSignature("Kind regards"))
+        XCTAssertTrue(SignOffCue.precedesSignature("Kind regards,"))
     }
 
     func test_closingLineWithTheCaretOnTheNextLine() {
@@ -20,6 +20,13 @@ final class SignOffCueTests: XCTestCase {
         XCTAssertTrue(SignOffCue.precedesSignature("— Thanks again!"))
         XCTAssertTrue(SignOffCue.precedesSignature("BEST  REGARDS:"))
         XCTAssertTrue(SignOffCue.precedesSignature("with gratitude,"))
+    }
+
+    /// Every message that starts with "Thanks for" passes through "Thanks", which is no closing yet.
+    func test_aValedictionWithoutItsCommaOrLineBreakIsNoClosingYet() {
+        for text in ["Thanks", "Thanks ", "Sounds good. Best", "Love", "Kind regards"] {
+            XCTAssertFalse(SignOffCue.precedesSignature(text), text)
+        }
     }
 
     func test_openingsAndOrdinaryProseNeverQualify() {

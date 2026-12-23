@@ -51,6 +51,7 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
     private let textExtractor: (any ScreenTextExtracting)?
     private let configuration: VisualContextConfiguration
     private let appTextReader: (any AppTextReading)?
+    private let pictureReader: (any PictureTextReading)?
     private let readsAppText: () -> Bool
     /// The last excerpt read from an app, for a busy moment in the same field (see `heldAppText`).
     private var lastAppText: AppTextExcerpt?
@@ -77,9 +78,11 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         textExtractor: (any ScreenTextExtracting)? = nil,
         configuration: VisualContextConfiguration? = nil,
         appTextReader: (any AppTextReading)? = nil,
+        pictureReader: (any PictureTextReading)? = nil,
         readsAppText: @escaping () -> Bool = { SpeedSettings.isReadAppTextEnabled(.standard) }
     ) {
         self.appTextReader = appTextReader
+        self.pictureReader = pictureReader
         self.readsAppText = readsAppText
         let actualConfig = configuration ?? .default
         self.screenshotService = screenshotService ?? WindowScreenshotService()
@@ -176,6 +179,7 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         }
         let focusBounds = WindowScreenshotService.focusBounds(of: context, in: window.frame)
         guard window.isUsable(focusBounds: focusBounds) else { return nil }
+        try await readPictures(in: &window, context: context, focusBounds: focusBounds)
         let text = try await selectedText(
             from: window.lines, context: context, focusBounds: focusBounds, configuration: configuration, isRecognized: false
         )
@@ -187,6 +191,15 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         let excerpt = VisualContextExcerpt(text: text)
         lastAppText = AppTextExcerpt(identity: context.identity, excerpt: excerpt)
         return excerpt
+    }
+
+    /// Adds the words inside the pictures nearest to the field, each where its picture is.
+    private func readPictures(in window: inout AppWindowText, context: FocusedInputSnapshot, focusBounds: CGRect) async throws {
+        let pictures = window.pictures
+            .filter { $0.maxX > focusBounds.minX && $0.minX < focusBounds.maxX }
+            .sorted { abs($0.midY - focusBounds.midY) < abs($1.midY - focusBounds.midY) }
+        let lines = try await pictureReader?.lines(of: pictures, in: window, processIdentifier: context.processIdentifier) ?? []
+        for (picture, lines) in zip(pictures, lines) { window.insert(lines, from: picture) }
     }
 
     /// The previous excerpt, once, when the app was too busy to answer in time. A screenshot of the same
@@ -291,7 +304,7 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
     /// every keystroke while its text never reaches the excerpt, so skipping them lets a recapture
     /// whose only change is the user's typing hit the cache. The rectangle itself is mixed in, so
     /// the cached lines are always judged against the same field geometry they were recognized with.
-    nonisolated private static func pixelHash(
+    nonisolated static func pixelHash(
         of image: CGImage,
         excluding excluded: FocusedFieldScreenRegion.PixelRect?
     ) -> UInt64? {

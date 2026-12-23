@@ -194,7 +194,7 @@ final class SuggestionTextNormalizerTests: XCTestCase {
                                                          promptEchoCandidates: ["BACKEND"]), " world")
         let multilineRequest = GhostypeTestFixtures.suggestionRequest(prefixText: "Hello", prompt: "PROMPT",
                                                                      isMultiLineEnabled: true)
-        XCTAssertEqual(SuggestionTextNormalizer.normalize("PROMPT\nworld", for: multilineRequest), "world")
+        XCTAssertEqual(SuggestionTextNormalizer.normalize("PROMPT\nworld", for: multilineRequest), " world")
     }
 
     /// Whitespace-only lines are formatting in single-line mode, even around echoed labels or prompts.
@@ -318,7 +318,9 @@ final class SuggestionTextNormalizerTests: XCTestCase {
             Case(name: "no blank line keeps every line", precedingText: "Notes",
                  raw: "first line\nsecond line", expected: "first line\nsecond line"),
             Case(name: "leading newlines trimmed", precedingText: "Notes",
-                 raw: "\n\nfirst line\nsecond line", expected: "first line\nsecond line"),
+                 raw: "\n\nfirst line\nsecond line", expected: " first line\nsecond line"),
+            Case(name: "sentence after a full stop", precedingText: "Thanks.", raw: "\nLet me know", expected: " Let me know"),
+            Case(name: "list after a colon", precedingText: "Shopping list:", raw: "\n- eggs", expected: " - eggs"),
             // Carriage returns are removed up front; left in place they would trip the safety gate.
             Case(name: "CRLF becomes LF", precedingText: "Notes", raw: "one\r\ntwo", expected: "one\ntwo")
         ], isMultiLineEnabled: true)

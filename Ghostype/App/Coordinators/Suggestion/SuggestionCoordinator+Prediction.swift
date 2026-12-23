@@ -172,6 +172,7 @@ extension SuggestionCoordinator {
         let request = requestBuildResult.request
         latestRequestID = request.requestID
         latestRequestPrecedingText = request.context.precedingText
+        latestRequestPrompt = request.prompt
 
         state = .generating
         // The model needs tens to hundreds of milliseconds; the overlay uses that time to measure
@@ -345,7 +346,7 @@ extension SuggestionCoordinator {
         }
         if settingsSnapshot.offerTypoCorrections,
            let trailingWord = CaretWordContext.committedWord(in: optimistic.precedingText)?.word,
-           spellChecker.isTypo(trailingWord) {
+           spellChecker.isTypo(trailingWord), !isWritingWithoutDictionary(optimistic.precedingText) {
             return
         }
 
@@ -374,6 +375,7 @@ extension SuggestionCoordinator {
         let request = requestBuildResult.request
         latestRequestID = request.requestID
         latestRequestPrecedingText = request.context.precedingText
+        latestRequestPrompt = request.prompt
 
         let workID = workController.replaceDebouncedWork(delayMilliseconds: 0) { [weak self] workID in
             guard let self else { return }
@@ -684,6 +686,7 @@ extension SuggestionCoordinator {
             settings: TypoGate.Settings(offerTypoCorrections: settingsSnapshot.offerTypoCorrections),
             isTypo: { [personalTerms = PersonalDictionary.terms(userDefaults)] word in
                 !PersonalDictionary.contains(word, in: personalTerms) && spellChecker.isTypo(word)
+                    && !self.isWritingWithoutDictionary(rawContext.precedingText)
             },
             bestCorrection: {
                 bestCorrection(
@@ -735,7 +738,8 @@ extension SuggestionCoordinator {
         for word: String
     ) -> CompletionSeamGuard.SpellingAssessment {
         guard !PersonalDictionary.contains(word, in: PersonalDictionary.terms(userDefaults)),
-              spellChecker.isTypo(word) else {
+              spellChecker.isTypo(word),
+              !isWritingWithoutDictionary(focusModel.snapshot.context?.precedingText ?? "") else {
             return .known
         }
         return spellChecker.bestCorrection(for: word) == nil
@@ -818,7 +822,7 @@ extension SuggestionCoordinator {
     }
 
     /// Records a backend generation's latency for the debounce and the Speed auto-tuner, skipping
-    /// the sub-5 ms n-gram and typing-history fast paths (see the note in `apply`).
+    /// the sub-5 ms typing-history fast path (see the note in `apply`).
     private func recordBackendLatency(of result: SuggestionResult) {
         let latencyMs = Int((result.latency * 1_000).rounded())
         guard latencyMs >= 5 else { return }
@@ -850,7 +854,7 @@ extension SuggestionCoordinator {
         // still consumed backend time and are exactly the evidence the next debounce needs
         // to avoid another burst of doomed HTTP work.
         //
-        // The n-gram and typing-history fast paths return in under a millisecond without
+        // The typing-history fast path returns in under a millisecond without
         // touching the model — recording those would poison both signals: the auto-tuner's
         // median would sink toward 0 ms and disable short context, and the debounce
         // fallback would think the backend is instant. A 5 ms floor separates them with
@@ -1054,7 +1058,7 @@ extension SuggestionCoordinator {
     /// Rotates the visible suggestion to the next alternative for the same caret, and returns
     /// whether one was shown. The current text goes to the back of the queue so cycling wraps
     /// around instead of dead-ending. No generation runs: the alternatives rode in with the
-    /// result that produced this session (n-gram candidates today, beam candidates later),
+    /// result that produced this session (no engine provides any yet),
     /// so this is a pure re-presentation of already-predicted text. Returns false when there
     /// is no session or no alternative left, in which case the key falls through untouched.
     func cycleToNextAlternative() -> Bool {

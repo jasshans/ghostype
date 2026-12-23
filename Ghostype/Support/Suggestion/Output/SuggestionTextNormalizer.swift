@@ -146,7 +146,7 @@ enum SuggestionTextNormalizer {
         normalized = stripEchoPrefix(normalized, precedingText: request.context.precedingText)
         let collapsedByEcho = !beforeEchoStrip.isEmpty && normalized.isEmpty
 
-        if removedLeadingNewline, !request.isMultiLineEnabled,
+        if removedLeadingNewline,
            needsSeparatorForRemovedNewline(normalized, precedingText: request.context.precedingText) {
             normalized = " " + normalized
         }
@@ -161,6 +161,8 @@ enum SuggestionTextNormalizer {
            CharacterSet.whitespaces.contains(lastScalar) {
             normalized = String(normalized.drop(while: { $0.isWhitespace }))
         }
+
+        normalized = SeenCurrency.corrected(normalized, precedingText: request.context.precedingText, seenIn: request.prompt)
 
         // Final safety gate: never surface control characters, replacement glyphs, or
         // whitespace-only output as ghost text. Returning empty makes the coordinator treat this
@@ -237,7 +239,7 @@ enum SuggestionTextNormalizer {
     /// Ported from upstream Ghostype #879.
     private static func needsSeparatorForRemovedNewline(_ text: String, precedingText: String) -> Bool {
         guard let first = text.first, let last = precedingText.last,
-              first.isLetter || first.isNumber,
+              first.isLetter || first.isNumber || ("-*•".contains(first) && text.dropFirst().first == " "),
               // The model wrote no space here, so "state-of-the-" and "docs/" stay joined.
               last != "-", last != "/",
               !first.unicodeScalars.contains(where: CaretWordContext.isUnspacedScript),

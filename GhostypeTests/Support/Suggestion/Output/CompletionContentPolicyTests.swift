@@ -69,13 +69,6 @@ final class CompletionContentPolicyTests: XCTestCase {
         )
         XCTAssertNil(
             CompletionContentPolicy.rejection(
-                for: " Hi Sarah, thanks for sending over the draft",
-                precedingText: "Hi Sarah, thanks for sending over the draft yesterday.\nThe main thing is the timeline.\nHi"
-            ),
-            "repeating a paragraph the document already holds is a prediction, not an echo"
-        )
-        XCTAssertNil(
-            CompletionContentPolicy.rejection(
                 for: " sending over the draft of the proposal",
                 precedingText: "Thanks for sending over the draft. I also want the "
             ),
@@ -83,13 +76,86 @@ final class CompletionContentPolicyTests: XCTestCase {
         )
     }
 
+    /// Live 2026-12-23: with 4-7-word suggestions the copy of a ten-word sentence never reached the four words
+    /// before the caret, so accepting word after word wrote the same sentence forever.
+    func testASentenceTheTextAlreadyHoldsIsNotStartedAgain() {
+        let policy = CompletionContentPolicy.self
+        let sentence = "I want you to fix the prediction it's not good."
+        let draft = "Let's see if the prediction makes sense: \(sentence)"
+        XCTAssertEqual(policy.rejection(for: " I want you to fix the", precedingText: draft), .copiesPrecedingText)
+        XCTAssertEqual(policy.rejection(for: "I want you to fix the", precedingText: draft + "\n"), .copiesPrecedingText)
+        // Halfway through the copy, at a word boundary and inside a word.
+        XCTAssertEqual(policy.rejection(for: "to fix the prediction", precedingText: draft + " I want you "), .copiesPrecedingText)
+        XCTAssertEqual(policy.rejection(for: "ou to fix the", precedingText: draft + " I want y"), .copiesPrecedingText)
+        // Across the end of the copied sentence into the next copy.
+        XCTAssertEqual(
+            policy.rejection(for: " it's not good. I want you", precedingText: draft + " I want you to fix the prediction"),
+            .copiesPrecedingText
+        )
+        // From further back, at the start of the new sentence or after its first word.
+        XCTAssertEqual(
+            policy.rejection(for: " see if the prediction", precedingText: draft + " It is slow too. Let's"), .copiesPrecedingText
+        )
+        XCTAssertEqual(
+            policy.rejection(for: " Let's see if the prediction", precedingText: draft + " It is slow too."), .copiesPrecedingText
+        )
+    }
+
+    /// Live 2026-12-23, the user's second test: the copy started after a dash, and three accepted words
+    /// of it switched the check off.
+    func testALoopThroughClausesJoinedByDashesIsStopped() {
+        let policy = CompletionContentPolicy.self
+        let first = "I’m going to try the new version and see if it works better - I will autocomplete all the suggestions: "
+        let looped = first + "The new version seems to work better - "
+        XCTAssertEqual(policy.rejection(for: "I'm going to try the", precedingText: looped), .copiesPrecedingText)
+        XCTAssertEqual(policy.rejection(for: "try the new version", precedingText: looped + "I'm going to "), .copiesPrecedingText)
+        // The text already holds two rounds of it.
+        XCTAssertEqual(
+            policy.rejection(for: "new version seems to work", precedingText: looped + looped + "The "), .copiesPrecedingText
+        )
+        XCTAssertNil(policy.rejection(for: "7 words and then some", precedingText: "I use 4-7 words and then some. You use 4-"))
+        // Behind a filler word.
+        XCTAssertEqual(policy.rejection(for: " I'm going to try the new", precedingText: first + "[1]"), .copiesPrecedingText)
+    }
+
+    func testSentencesThatOnlyResembleAnEarlierOneAreKept() {
+        let policy = CompletionContentPolicy.self
+        XCTAssertNil(
+            policy.rejection(for: "and tell me when the update", precedingText: "Merge PR 5 and tell me when the update is ready. Merge PR 6 "),
+            "the user already wrote something else, so the rest is a pattern and not a copy"
+        )
+        XCTAssertNil(policy.rejection(for: " I want you to stop", precedingText: "I want you to fix it."), "a new ending")
+        XCTAssertNil(
+            policy.rejection(
+                for: "The main thing is the timeline.",
+                precedingText: "Thanks for the draft. The main thing is the timeline. We ship in May.\nThanks for the draft. "
+            ),
+            "the text is already being written out a second time"
+        )
+        XCTAssertNil(policy.rejection(for: "Thanks for the", precedingText: "Thanks for the draft. "), "three words are ordinary phrasing")
+    }
+
     /// The refusal phrases matched inside longer words and inside "I can't help but…".
     func testRefusalPhrasesMatchWholePhrasesOnly() {
-        for prose in [" as an airline pilot for ten years", "works as an aid worker", "I can't help but smile", "I cannot help it"] {
+        for prose in [" as an airline pilot for ten years", "works as an aid worker", "I can't help but smile", "I cannot help it",
+                      "as an AI company", "as an AI-powered tool", "as an AI assistant for sales",
+                      "I can't help with the move on Saturday", "I cannot help this weekend"] {
             XCTAssertNil(CompletionContentPolicy.rejection(for: prose, precedingText: "He said"), prose)
         }
         for refusal in [" as an AI model", "As an AI, I", "I can't help with that", "Sorry, I cannot help"] {
             XCTAssertEqual(CompletionContentPolicy.rejection(for: refusal, precedingText: "He said"), .scaffolding, refusal)
+        }
+    }
+
+    /// Live 2026-12-23: after " - " the ghost showed "I'", then the copy it belonged to was withdrawn.
+    func testAWordStillBeingWrittenWaitsWhileItMayBecomeACopy() {
+        let text = "I'm going to try the new version. Let me see - "
+        let request = GhostypeTestFixtures.suggestionRequest(prefixText: text, precedingText: text)
+        for partial in ["I", "I'", "I'm", "I'm go", "I'm going to try"] {
+            XCTAssertTrue(CompletionContentPolicy.mayRestartSentence(partial, for: request), partial)
+        }
+        for partial in ["I'll", "I'm gone", "I ", "if"] {
+            XCTAssertFalse(CompletionContentPolicy.mayRestartSentence(partial, for: request), partial)
         }
     }
 }

@@ -116,7 +116,7 @@ final class FoundationModelSuggestionEngine {
                         for: request,
                         promptEchoCandidates: [prompt]
                     ).text
-                    if !partialNormalized.isEmpty {
+                    if !partialNormalized.isEmpty, !CompletionContentPolicy.mayRestartSentence(partialNormalized, for: request) {
                         onPartial(SuggestionResult(
                             generation: request.generation,
                             rawText: rawSuggestion,

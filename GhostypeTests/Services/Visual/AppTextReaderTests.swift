@@ -54,8 +54,107 @@ final class AppTextReaderTests: XCTestCase {
         }
     }
 
+    /// A web chat publishes its messages but not the words inside a picture someone sent.
+    func test_readsTheTextInPicturesNearTheField() async throws {
+        var chat = AppWindowText(title: "Chat", urls: [], lines: (1...4).map {
+            .init(text: "Message number \($0) about the presents we still have to buy for the family", confidence: 1,
+                  boundingBox: CGRect(x: 0, y: 0.9 - Double($0) * 0.2, width: 1, height: 0.05))
+        }, frame: window)
+        // Between the second and the third message; the other one is in a side column.
+        chat.pictures = [CGRect(x: 0.1, y: 0.35, width: 0.4, height: 0.12), CGRect(x: 40, y: 0.35, width: 0.4, height: 0.12)]
+        let screen = PictureScreen()
+        let ocr = PictureText()
+        let generator = ScreenshotContextGenerator(
+            screenshotService: NoScreenshot(), appTextReader: FakeReader(window: chat),
+            pictureReader: PictureTextReader(extractor: ocr) { _, _ in screen.image() }, readsAppText: { true }
+        )
+        let field = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "")
+        let first = try await generator.generateContext(for: field, configuration: .local)
+        let lines = first.text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 5)
+        XCTAssertTrue(lines[1].hasPrefix("Message number 2"))
+        XCTAssertEqual(lines[2], "Foldable charger for three devices")
+
+        // Typing changes other pixels; the picture is not read again.
+        screen.draft = 0.5
+        let second = try await generator.generateContext(for: field, configuration: .local)
+        XCTAssertEqual(second.text, first.text)
+        XCTAssertEqual(ocr.reads, 1)
+    }
+
     /// A busy app keeps the last excerpt once instead of swapping to a screenshot and back. Text from
     /// the app also keeps words that only look like recognition errors.
+    func test_repairsTheSeparatorsOfAmountsInPictures() async throws {
+        let cases = ["$136.275.50": "$136,275.50", "205,000. 12": "205,000.12", "136.275,50 lei": "136.275,50 lei",
+                     "1,043,518.62": "1,043,518.62", "192.168.100.20": "192.168.100.20", "Total 1,000. 25 items": "Total 1,000.25 items",
+                     "1,000, 25 of them": "1,000, 25 of them"]
+        for (read, expected) in cases {
+            let reader = PictureTextReader(extractor: PriceText(text: read)) { _, _ in PictureScreen().image() }
+            let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+            let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+            XCTAssertEqual(lines.first?.map(\.text), [expected])
+        }
+    }
+
+    /// Tiles in a row: the reader gives all numbers first, then all labels.
+    func test_joinsANumberInAPictureToTheLabelUnderIt() async throws {
+        func line(_ text: String, _ x: Double, _ y: Double, _ height: Double) -> OCRTextHygiene.OCRLine {
+            .init(text: text, confidence: 1, boundingBox: CGRect(x: x, y: y, width: 0.1, height: height))
+        }
+        let tiles = [line("Where I am now", 0.1, 0.6, 0.03), line("~80", 0.1, 0.5, 0.05), line("~10 min", 0.4, 0.5, 0.05), line("97%", 0.7, 0.5, 0.05),
+                     line("conversations a day", 0.1, 0.46, 0.03), line("of my time a day", 0.4, 0.46, 0.03),
+                     line("of replies sent as written", 0.7, 0.46, 0.03), line("Next: one click", 0.1, 0.1, 0.03)]
+        let reader = PictureTextReader(extractor: TileText(lines: tiles)) { _, _ in PictureScreen().image() }
+        let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+        let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+        XCTAssertEqual(lines.first?.map(\.text), [
+            "Where I am now", "conversations a day: ~80", "of my time a day: ~10 min", "of replies sent as written: 97%", "Next: one click"
+        ])
+    }
+
+    /// A table: every amount goes to the name on its row, also when it is read column by column.
+    func test_joinsTheAmountsOfATableRowToItsName() async throws {
+        func line(_ text: String, _ x: Double, _ y: Double) -> OCRTextHygiene.OCRLine {
+            .init(text: text, confidence: 1, boundingBox: CGRect(x: x, y: y, width: 0.15, height: 0.03))
+        }
+        let table = [line("Income Tax", 0.1, 0.6), line("Pension", 0.1, 0.5), line("-40.00", 0.4, 0.6), line("-25.00", 0.4, 0.5),
+                     line("480.00", 0.7, 0.6), line("300.00", 0.7, 0.5), line("Two columns of text", 0.1, 0.2), line("are not a table", 0.6, 0.2)]
+        let reader = PictureTextReader(extractor: TileText(lines: table)) { _, _ in PictureScreen().image() }
+        let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+        let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+        XCTAssertEqual(lines.first?.map(\.text), [
+            "Income Tax: -40.00 480.00", "Pension: -25.00 300.00", "Two columns of text", "are not a table"
+        ])
+    }
+
+    /// Vision reads small raised cents as further digits of the price.
+    func test_readsRaisedCentsAsCents() async throws {
+        for (raised, expected) in [(true, "$149.99"), (false, "$14999")] {
+            let canvas = CGContext(
+                data: nil, width: 600, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+            canvas.fill(CGRect(x: 0, y: 0, width: 600, height: 300))
+            var ink = CGRect.null
+            func draw(_ text: String, size: CGFloat, at point: CGPoint) {
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.boldSystemFont(ofSize: size)]))
+                canvas.textPosition = point
+                ink = ink.union(CTLineGetImageBounds(line, canvas))
+                canvas.textPosition = point
+                CTLineDraw(line, canvas)
+            }
+            draw("149", size: 100, at: CGPoint(x: 120, y: 100))
+            draw("$", size: raised ? 50 : 100, at: CGPoint(x: raised ? 85 : 55, y: raised ? 135 : 100))
+            draw("99", size: raised ? 50 : 100, at: CGPoint(x: ink.maxX + 4, y: raised ? 135 : 100))
+            let image = canvas.makeImage()!
+            let box = CGRect(x: ink.minX / 600, y: ink.minY / 300, width: ink.width / 600, height: ink.height / 300)
+            let reader = PictureTextReader(extractor: PriceText(box: box)) { _, _ in image }
+            let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+            let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+            XCTAssertEqual(lines.first?.map(\.text), [expected])
+        }
+    }
+
     func test_busyAppKeepsTheLastExcerptOnce() async throws {
         let reader = SequenceReader()
         let generator = ScreenshotContextGenerator(
@@ -88,7 +187,16 @@ final class AppTextReaderTests: XCTestCase {
         draft.string = "My own draft"
         let covered = NSTextField(labelWithString: "Inbox row behind the floating composer")
         covered.frame = CGRect(x: 40, y: 40, width: 300, height: 20)
-        [covered, label, secret, draft].forEach(content.addSubview)
+        let photo = NSImageView(frame: CGRect(x: 20, y: 240, width: 200, height: 120))
+        photo.image = NSImage(size: photo.frame.size)
+        let avatar = NSImageView(frame: CGRect(x: 300, y: 300, width: 40, height: 40))
+        avatar.image = NSImage(size: avatar.frame.size)
+        // Chrome reports text scrolled out of view like this: a line of one point at the window's edge.
+        let hidden = NSView(frame: CGRect(x: 20, y: 398, width: 450, height: 1))
+        hidden.setAccessibilityElement(true)
+        hidden.setAccessibilityRole(.staticText)
+        hidden.setAccessibilityValue("A comment far down the page")
+        [photo, avatar, covered, label, secret, hidden, draft].forEach(content.addSubview)
         host.contentView = content
         host.makeKeyAndOrderFront(nil)
         host.makeFirstResponder(draft)
@@ -104,6 +212,13 @@ final class AppTextReaderTests: XCTestCase {
         XCTAssertFalse(text.contains("hunter2"))
         XCTAssertFalse(text.contains("My own draft"))
         XCTAssertFalse(text.contains("behind the floating composer"))
+        XCTAssertFalse(text.contains("far down the page"))
+        let page = AppTextReader.walk(pid, aroundFocus: false)?.lines.map(\.text) ?? []
+        XCTAssertTrue(page.contains("The newest message sits right above the composer"))
+        XCTAssertFalse(page.contains("A comment far down the page"))
+        XCTAssertFalse(page.contains("hunter2"))
+        XCTAssertEqual(read.pictures.count, 1, "the photo, not the avatar")
+        XCTAssertEqual(read.pictures.first.map { $0.width * read.frame.width } ?? 0, 200, accuracy: 4)
     }
 
     private func piece(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat) -> AppTextFragment {
@@ -118,10 +233,51 @@ private final class SequenceReader: AppTextReading, @unchecked Sendable {
     func readWindow(processIdentifier: pid_t) async -> AppWindowText? { window }
 }
 
+private final class PictureScreen {
+    /// Gray level of the composer at the bottom, which changes while typing.
+    var draft: CGFloat = 1
+
+    func image() -> CGImage {
+        let canvas = CGContext(data: nil, width: 200, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        canvas.setFillColor(gray: draft, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: 200, height: 20))
+        return canvas.makeImage()!
+    }
+}
+
+private final class PictureText: ScreenTextExtracting {
+    var reads = 0
+    func extractText(from image: CGImage) async throws -> ExtractedScreenText {
+        reads += 1
+        let text = "Foldable charger for three devices"
+        return ExtractedScreenText(text: text, lineCount: 1, lines: [
+            .init(text: text, confidence: 0.9, boundingBox: CGRect(x: 0.2, y: 0.4, width: 0.6, height: 0.2))
+        ])
+    }
+}
+
 private struct NoScreenshot: WindowScreenshotCapturing {
     func captureSnapshot(
         around context: FocusedInputSnapshot, snapshotDimension: Int, capturesEntireWindow: Bool
     ) async throws -> CapturedWindowScreenshot {
         throw WindowScreenshotError.screenRecordingPermissionMissing
+    }
+}
+
+@MainActor
+private struct PriceText: ScreenTextExtracting {
+    var text = "$14999"
+    var box = CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.1)
+    func extractText(from image: CGImage) async throws -> ExtractedScreenText {
+        ExtractedScreenText(text: text, lineCount: 1, lines: [.init(text: text, confidence: 1, boundingBox: box)])
+    }
+}
+
+@MainActor
+private struct TileText: ScreenTextExtracting {
+    let lines: [OCRTextHygiene.OCRLine]
+    func extractText(from image: CGImage) async throws -> ExtractedScreenText {
+        ExtractedScreenText(text: lines.map(\.text).joined(separator: "\n"), lineCount: lines.count, lines: lines)
     }
 }

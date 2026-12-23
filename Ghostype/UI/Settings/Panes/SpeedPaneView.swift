@@ -140,10 +140,10 @@ struct SpeedPaneView: View {
             Toggle(isOn: $recentWindow) {
                 SettingsRowLabel(
                     title: "Remember the window you just left",
-                    description: "Read an email, switch to Slack, and suggestions can still use the email. Kept in memory " +
-                        "for ten minutes, never saved. Skips password managers, private browser windows, browsers that do " +
-                        "not mark those clearly (such as Firefox and Arc), terminals, code editors, and apps where " +
-                        "Ghostype is off.",
+                    description: "Read an email or a web page, then type in another app, tab or chat, and suggestions can " +
+                        "still use what you were looking at, words inside pictures included. Kept in memory for ten " +
+                        "minutes, never saved. Skips password managers, private browser windows, browsers that do not mark " +
+                        "those clearly (such as Firefox and Arc), terminals, code editors, and apps where Ghostype is off.",
                     tradeoff: "Used only when there is room left in the prompt.",
                     systemImage: "macwindow.on.rectangle"
                 )
@@ -190,7 +190,7 @@ struct SpeedPaneView: View {
                 SettingsRowLabel(
                     title: "Read text directly from apps",
                     description: "Asks the app for its text instead of reading a screenshot. Quicker, and no misread words. " +
-                        "If an app shares too little, Ghostype takes the screenshot as before.",
+                        "Ghostype still takes a screenshot for pictures near your cursor, or if an app shares too little.",
                     tradeoff: "Turn it off if suggestions ignore what is on screen in an app you use a lot.",
                     systemImage: "text.alignleft"
                 )

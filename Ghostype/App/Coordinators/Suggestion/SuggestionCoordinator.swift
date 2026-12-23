@@ -178,6 +178,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// because both describe the in-flight request, and every reader is already guarded by the
     /// work-id check that makes "in flight" meaningful.
     var latestRequestPrecedingText: String?
+    /// All the model saw: a long number in it is not made up.
+    var latestRequestPrompt = ""
     /// True once the continuation of the active suggestion has been prefetched, so the extra
     /// generation happens at most once per suggestion however many characters are typed through it.
     /// Cleared whenever the session is torn down or replaced.
@@ -248,6 +250,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// The cached learned vocabulary for prompt conditioning. Optional so test rigs run without
     /// it; the provider itself returns nothing while memory is off or for the endpoint engine.
     let memoryContext: (any SuggestionMemoryContextProviding)?
+    /// The last answer of `isWritingWithoutDictionary`; it only changes with a finished word.
+    var unsupportedLanguageMemo: (sample: String, isUnsupported: Bool)?
     /// The empty field whose context was loaded last, and when (see `preloadEmptyField`).
     var emptyFieldPreload: (session: String, uptime: TimeInterval)?
     /// The window the user just left. Optional like the providers above.
@@ -263,6 +267,8 @@ final class SuggestionCoordinator: ObservableObject {
             visualContextJustAppeared = false
             if interactionState.activeSession == nil {
                 schedulePredictionForCurrentFocusIfPossible(matching: identity)
+            } else if let live = focusModel.snapshot.context {
+                prewarmBehindVisibleSuggestion(rawContext: live)
             }
             return
         }
@@ -280,6 +286,13 @@ final class SuggestionCoordinator: ObservableObject {
         clearSuggestion()
         hideOverlay(reason: "Overlay hidden because screen context changed.")
         schedulePredictionForCurrentFocusIfPossible(matching: identity)
+    }
+
+    /// The page just left was read after this field was prepared. Read it into the model now, or the first
+    /// letter waits for it. A suggestion still being written goes first.
+    func handleRecentWindowRemembered() {
+        guard let live = focusModel.snapshot.context else { return }
+        if case .idle = state { prewarmEngineForCurrentField(rawContext: live) } else { prewarmBehindVisibleSuggestion(rawContext: live) }
     }
 
     /// Reading a changed prompt stops whatever the model is still writing, and the words it had by then
@@ -313,10 +326,10 @@ final class SuggestionCoordinator: ObservableObject {
         }
     }
 
-    /// The window left before this field. Not pinned: it only changes with an app switch, and it must
+    /// The window left before this field. Not pinned: it only changes with a switch, and it must
     /// go when its time is up.
     func recentWindow(for context: FocusedInputContext) -> RecentWindowText? {
-        recentWindowProvider?.text(typingIn: context.processIdentifier)
+        recentWindowProvider?.text(typingIn: context.sessionIdentity, screen: visualContextCoordinator.excerpt(for: context))
     }
 
     /// Learned vocabulary for this request, for every request built from it. Like the history

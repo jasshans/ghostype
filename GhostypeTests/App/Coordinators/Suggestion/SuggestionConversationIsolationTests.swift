@@ -116,10 +116,25 @@ final class SuggestionConversationIsolationTests: XCTestCase {
         rig.visualContext.onInjectedContextReady?(identity)
         XCTAssertTrue(rig.coordinator.overlayState.isVisible)
         XCTAssertNotNil(rig.interactionState.activeSession)
+        await waitUntil("The first capture is read ahead too") { !rig.engine.prewarmedRequests.isEmpty }
 
         rig.visualContext.onStateChange?(.ready, "Another conversation")
         rig.visualContext.onInjectedContextReady?(identity)
         XCTAssertFalse(rig.coordinator.overlayState.isVisible)
+    }
+
+    /// The page just left is read a moment after the next field was prepared. The model takes it in then,
+    /// not at the first letter, and a suggestion that is already up stays.
+    func test_aPageReadAfterTheSwitchIsPreparedBeforeTyping() async {
+        let rig = makeCoordinatorRig()
+        defer { rig.coordinator.stop() }
+        rig.coordinator.handleRecentWindowRemembered()
+        await waitUntil("The page is read ahead") { rig.engine.prewarmedRequests.count == 1 }
+        rig.coordinator.schedulePrediction()
+        await waitUntil { rig.coordinator.overlayState.isVisible }
+        rig.coordinator.handleRecentWindowRemembered()
+        await waitUntil("Read ahead behind the suggestion") { rig.engine.prewarmedRequests.count >= 2 }
+        XCTAssertTrue(rig.coordinator.overlayState.isVisible)
     }
 
     /// A reply arriving while a suggestion is up used to blank it. The same draft keeps it; another

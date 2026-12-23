@@ -380,7 +380,7 @@ final class BaseCompletionPromptRendererTests: XCTestCase {
             applicationName: "Mail",
             userName: "Jacob"
         )
-        XCTAssertTrue(signing.contains("Written by Jacob."))
+        XCTAssertTrue(signing.contains("The writer's name is Jacob."))
         // The caret is on the line after the closing, where the name goes, and the model is told so.
         XCTAssertTrue(signing.hasSuffix("Thanks again,\n"))
 
@@ -388,5 +388,24 @@ final class BaseCompletionPromptRendererTests: XCTestCase {
             let prompt = BaseCompletionPromptRenderer.prompt(prefixText: prefix, applicationName: "Mail", userName: "Jacob")
             XCTAssertFalse(prompt.contains("Jacob"), "the name must not condition \(prefix.debugDescription)")
         }
+    }
+
+    /// The runtime re-reads everything after the first changed byte. Typing through "Thanks" must leave
+    /// the prompt above the draft alone, and a real closing may only add a line right before the draft,
+    /// also where the screen text is cut to fit.
+    func test_aClosingNeverChangesThePromptAboveTheDraft() {
+        func head(_ draft: String) -> String {
+            String(BaseCompletionPromptRenderer.prompt(
+                prefixText: draft, applicationName: "Slack", userName: "Jacob", extendedContext: "Prefers short answers.",
+                visualContextSummary: (1...60).map { "Alex: can you send number \($0)?" }.joined(separator: "\n"),
+                tokenBudget: 300
+            ).dropLast(draft.count))
+        }
+        let opening = head("Than")
+        XCTAssertFalse(opening.contains("number 1?"), "the screen text must be cut for this test to mean anything")
+        for draft in ["Thank", "Thanks", "Thanks ", "Thanks f"] { XCTAssertEqual(head(draft), opening, draft) }
+        let closing = head("See you Friday.\n\nThanks,")
+        XCTAssertTrue(closing.contains("Jacob"))
+        XCTAssertTrue(closing.hasPrefix(opening.trimmingCharacters(in: .newlines)))
     }
 }

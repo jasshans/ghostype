@@ -20,8 +20,7 @@ struct SuggestionResult: Equatable, Sendable {
     /// decides from the characters on either side instead.
     let spacingIsExact: Bool
     /// Alternative completions for the same caret, strongest first, not counting `text`
-    /// itself. The n-gram fast path fills this from its per-key candidates; the llama path
-    /// leaves it empty until beam search lands. The coordinator cycles them with the
+    /// itself. No engine fills this yet. The coordinator cycles them with the
     /// cycle-alternatives key, so the user can pick a different ending without retyping.
     let alternatives: [String]
 

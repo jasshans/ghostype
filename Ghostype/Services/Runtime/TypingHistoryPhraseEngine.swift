@@ -16,9 +16,6 @@ final class TypingHistoryPhraseEngine: SuggestionGenerating {
     private let base: any SuggestionGenerating
     private let history: any SuggestionHistoryProviding
     private let engineKind: @MainActor () -> SuggestionEngineKind
-    /// Personal n-gram model for instant (<1ms) predictions. Set by the environment
-    /// after background build from typing history. Nil until built.
-    var ngramEngine: PersonalNGramEngine?
 
     init(
         wrapping base: any SuggestionGenerating,
@@ -40,8 +37,7 @@ final class TypingHistoryPhraseEngine: SuggestionGenerating {
     ) async throws -> SuggestionResult {
         let started = ProcessInfo.processInfo.systemUptime
         // Structured-text path: a URL, email, filename, or section number in progress
-        // completes deterministically from the user's own evidence, before the n-gram
-        // layer (which tokenizes punctuation away and cannot see these tokens) and
+        // completes deterministically from the user's own evidence,
         // before the model (which would invent the rest of a domain). Evidence is only
         // what the request already carries under the existing local-only rules:
         // history examples and learned vocabulary are empty for the endpoint engine,
@@ -71,27 +67,6 @@ final class TypingHistoryPhraseEngine: SuggestionGenerating {
                 spacingIsExact: true
             )
         }
-        // N-gram fast path: synchronous <1ms chained prediction from the personal
-        // n-gram model. Chains whole familiar phrases ("to hearing from you"), which is
-        // what makes the stream feel instant like Cotypist — no inference, no waiting.
-        // Falls through to phrase/LLM if the n-gram has no confident prediction.
-        if let ngram = ngramEngine {
-            let chains = ngram.predictChains(for: request.context.precedingText).compactMap { Self.bounded($0, for: request) }
-            if let prediction = chains.first {
-                GhostypeLogger.suggestion.debug(
-                    "Answered from n-gram",
-                    metadata: ["request_id": .string(request.requestID), "engine": .string("ngram")]
-                )
-                return SuggestionResult(
-                    generation: request.generation,
-                    rawText: prediction,
-                    text: prediction,
-                    latency: ProcessInfo.processInfo.systemUptime - started,
-                    spacingIsExact: true,
-                    alternatives: Array(chains.dropFirst())
-                )
-            }
-        }
         if let phrase = history.phraseContinuation(for: request, engine: engineKind()).flatMap({ Self.bounded($0, for: request) }) {
             GhostypeLogger.suggestion.debug(
                 "Answered from typing history",
@@ -110,9 +85,11 @@ final class TypingHistoryPhraseEngine: SuggestionGenerating {
         return try await base.generateSuggestion(for: request, onPartial: onPartial)
     }
 
-    /// These fast paths skip `SuggestionTextNormalizer`, so "Current word only" is applied here too.
-    /// An answer that only starts the next word falls through to the model (which is cut the same way).
+    /// The phrase skips `SuggestionTextNormalizer`, so its content rules and "Current word only" are
+    /// applied here too. A phrase that breaks a rule, or only starts the next word, falls through to
+    /// the model (which is held to the same rules).
     private static func bounded(_ text: String, for request: SuggestionRequest) -> String? {
+        guard CompletionContentPolicy.rejection(for: text, precedingText: request.context.precedingText) == nil else { return nil }
         guard request.wordRange?.isCurrentWordOnly == true else { return text }
         let word = SuggestionLengthPolicy.currentWordOnly(text, precedingText: request.context.precedingText)
         return word.isEmpty ? nil : word

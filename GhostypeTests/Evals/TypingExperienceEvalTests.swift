@@ -174,7 +174,7 @@ final class TypingExperienceEvalTests: XCTestCase {
         _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .textMutation, characters: "z"))
         publish(prefix + "z", in: rig)
         // Escape ends the new edit's own pending request, making any later ghost unambiguously stale.
-        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .dismissal))
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .dismissal, keyCode: 53))
         XCTAssertGreaterThan(rig.coordinator.currentWorkID, originalWork)
         let shownAfterDismissal = rig.overlayController.shownTexts.count
         try await waitFor("Cancelled model generation did not drain") { engine.inFlightCount == 0 }

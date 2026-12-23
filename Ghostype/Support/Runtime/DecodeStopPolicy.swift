@@ -49,7 +49,9 @@ nonisolated enum DecodeStopPolicy {
         // stopped decode immediately, the normalizer stripped it to empty, and the user got
         // no suggestion at all. The sentence-boundary stop below has the same guard for
         // the same reason (a lone first-token period).
-        if stopsAtLineBreak, accumulated.contains(where: \.isNewline) {
+        // After a full stop most models break the line first and then write the next sentence; a break
+        // before any visible text ends nothing, and stopping there showed one word of that sentence.
+        if stopsAtLineBreak, accumulated.drop(while: \.isWhitespace).contains(where: \.isNewline) {
             return .lineBreak
         }
 

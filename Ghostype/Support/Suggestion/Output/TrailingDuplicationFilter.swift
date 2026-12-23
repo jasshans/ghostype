@@ -15,6 +15,8 @@ enum TrailingDuplicationFilter {
     /// Below this many folded characters we do not trust an overlap. Short coincidental matches
     /// (a shared "the", a shared two-letter stem) are common and must not trigger suppression.
     static let minimumFoldedOverlap = 3
+    /// The same for texts that go on differently: "the team" above "The next steps" shares only "the".
+    static let minimumSharedRun = 5
 
     /// Returns true when `completion` would duplicate text that already follows the caret.
     static func duplicatesTrailingText(_ completion: String, trailingText: String) -> Bool {
@@ -27,9 +29,12 @@ enum TrailingDuplicationFilter {
             return false
         }
 
-        // Shape 1: the completion is the start of what already follows the caret.
+        // Shape 1: the completion is the start of what already follows the caret. On another line one
+        // short word is chance ("best" above the signature "Best regards").
+        let isOnAnotherLine = trailingText.prefix(while: \.isWhitespace).contains(where: \.isNewline)
+        let isOneShortWord = foldedCompletion.count < 8 && completion.split(whereSeparator: \.isWhitespace).count == 1
         if foldedTrailing.hasPrefix(foldedCompletion) {
-            return true
+            return !(isOnAnotherLine && isOneShortWord)
         }
 
         // Shape 2: the completion contains the whole upcoming suffix run, so accepting it would
@@ -41,7 +46,7 @@ enum TrailingDuplicationFilter {
         // Shape 3: a long leading run of the completion already appears at the caret. Catches the
         // common "model re-emits the next few words" case where the two diverge only after a while.
         let overlap = commonPrefixLength(foldedCompletion, foldedTrailing)
-        return overlap >= max(minimumFoldedOverlap, foldedCompletion.count / 2)
+        return overlap >= max(minimumSharedRun, (foldedCompletion.count + 1) / 2)
     }
 
     /// Lowercased, letters and digits only. Folding on alphanumerics is what lets a stray leading
