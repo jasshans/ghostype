@@ -316,11 +316,6 @@ final class GhostypeAppEnvironment {
             lowPowerModeMonitor: lowPowerModeMonitor, pictureReader: pictureReader, isTestHost: isTestHost
         )
         recentWindowMemory.isTyping = { [weak focusModel] in focusModel?.snapshot.context != nil }
-        let onPointerDown = inputMonitor.onPointerDown
-        inputMonitor.onPointerDown = { [weak recentWindowMemory] point in
-            onPointerDown?(point)
-            recentWindowMemory?.clicked()
-        }
         visualContextCoordinator.onConversationLeft = { [weak recentWindowMemory] field, screen, written in
             recentWindowMemory?.left(field, screen: screen, written: written)
         }
