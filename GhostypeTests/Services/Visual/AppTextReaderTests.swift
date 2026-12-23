@@ -96,6 +96,22 @@ final class AppTextReaderTests: XCTestCase {
         }
     }
 
+    /// Tiles in a row: the reader gives all numbers first, then all labels.
+    func test_joinsANumberInAPictureToTheLabelUnderIt() async throws {
+        func line(_ text: String, _ x: Double, _ y: Double, _ height: Double) -> OCRTextHygiene.OCRLine {
+            .init(text: text, confidence: 1, boundingBox: CGRect(x: x, y: y, width: 0.1, height: height))
+        }
+        let tiles = [line("Where I am now", 0.1, 0.6, 0.03), line("~80", 0.1, 0.5, 0.05), line("~10 min", 0.4, 0.5, 0.05), line("97%", 0.7, 0.5, 0.05),
+                     line("conversations a day", 0.1, 0.46, 0.03), line("of my time a day", 0.4, 0.46, 0.03),
+                     line("of replies sent as written", 0.7, 0.46, 0.03), line("Next: one click", 0.1, 0.1, 0.03)]
+        let reader = PictureTextReader(extractor: TileText(lines: tiles)) { _, _ in PictureScreen().image() }
+        let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+        let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+        XCTAssertEqual(lines.first?.map(\.text), [
+            "Where I am now", "conversations a day: ~80", "of my time a day: ~10 min", "of replies sent as written: 97%", "Next: one click"
+        ])
+    }
+
     /// Vision reads small raised cents as further digits of the price.
     func test_readsRaisedCentsAsCents() async throws {
         for (raised, expected) in [(true, "$149.99"), (false, "$14999")] {
@@ -230,5 +246,13 @@ private struct PriceText: ScreenTextExtracting {
     var box = CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.1)
     func extractText(from image: CGImage) async throws -> ExtractedScreenText {
         ExtractedScreenText(text: text, lineCount: 1, lines: [.init(text: text, confidence: 1, boundingBox: box)])
+    }
+}
+
+@MainActor
+private struct TileText: ScreenTextExtracting {
+    let lines: [OCRTextHygiene.OCRLine]
+    func extractText(from image: CGImage) async throws -> ExtractedScreenText {
+        ExtractedScreenText(text: lines.map(\.text).joined(separator: "\n"), lineCount: lines.count, lines: lines)
     }
 }

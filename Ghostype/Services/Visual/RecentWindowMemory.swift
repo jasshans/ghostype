@@ -67,8 +67,10 @@ final class RecentWindowMemory: RecentWindowProviding {
     }
 
     static let lifetime = Duration.seconds(600)
-    static let maximumCharacters = 2000
-    private static let maximumPictureCharacters = 400
+    static let maximumCharacters = 2400
+    /// A chat's last messages say what it is about. With 2,400 characters of it the model used it less.
+    private static let maximumConversationCharacters = 1200
+    private static let maximumPictureCharacters = 1000
     private static let maximumPlaces = 3
 
     private let reader: any AppTextReading
@@ -217,12 +219,13 @@ final class RecentWindowMemory: RecentWindowProviding {
         if shownField != field { (shownField, shown) = (field, [:]) }
         let parts = remembered.compactMap { visible($0, typingIn: field, screen: screen) }.suffix(2)
         guard let first = parts.first, let last = parts.last else { return nil }
-        // Two places share the space, and one that needs less than half leaves the rest to the other.
-        let half = Self.maximumCharacters / 2
+        // Two places share the space, a page more than a chat, and what one does not need goes to the other.
+        let total = Self.maximumCharacters
         let isOnly = parts.count == 1
-        let body = Self.body(of: first, limit: isOnly ? 2 * half : max(half, 2 * half - Self.size(of: last)))
+        let share = first.isConversation == last.isConversation ? total / 2 : first.isConversation ? total / 3 : total * 2 / 3
+        let body = Self.body(of: first, limit: isOnly ? total : max(share, total - Self.size(of: last)))
         guard !isOnly else { return RecentWindowText(heading: Self.heading(first.app), body: body, keepsEnd: first.keepsEnd) }
-        let rest = Self.body(of: last, limit: max(half, 2 * half - Self.size(of: first)) - 1)
+        let rest = Self.body(of: last, limit: max(total - share, total - Self.size(of: first)) - 1)
         return RecentWindowText(
             heading: Self.heading(first.app), body: body + "\n" + Self.heading(last.app) + "\n" + rest, keepsEnd: true
         )
@@ -305,12 +308,14 @@ final class RecentWindowMemory: RecentWindowProviding {
     private static func heading(_ app: App) -> String { "Seen just before in \(app.name):" }
 
     private static func size(of window: Remembered) -> Int {
-        (window.lines.map(\.text) + window.pictures).reduce(heading(window.app).count + 1) { $0 + $1.count + 1 }
+        let all = (window.lines.map(\.text) + window.pictures).reduce(heading(window.app).count + 1) { $0 + $1.count + 1 }
+        return window.isConversation ? min(all, maximumConversationCharacters) : all
     }
 
     private static func body(of window: Remembered, limit: Int) -> String {
         var remaining = limit - heading(window.app).count - window.pictures.reduce(0) { $0 + $1.count + 1 }
         // A long post that does not fit must not take the short comment under it along.
+        if window.isConversation { remaining = min(remaining, maximumConversationCharacters) }
         let kept = window.lines.indices.sorted { window.lines[$0].rank < window.lines[$1].rank }.filter { index in
             let length = window.lines[index].text.count + 1
             guard length <= remaining else { return false }
@@ -321,7 +326,7 @@ final class RecentWindowMemory: RecentWindowProviding {
     }
 
     private static func isPrice(_ line: String) -> Bool {
-        line.contains(/\p{Sc}\s?\d|\d\s?(\p{Sc}|(lei|ron|eur|usd|gbp)\b)/.ignoresCase())
+        line.contains(/\p{Sc}\s?\d|\d\s?(\p{Sc}|%|(lei|ron|eur|usd|gbp)\b)/.ignoresCase())
     }
 
     /// Menus, names and buttons say nothing about the topic; a price, a web or a mail address does.
