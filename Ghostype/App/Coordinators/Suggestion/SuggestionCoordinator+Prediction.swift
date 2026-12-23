@@ -165,7 +165,8 @@ extension SuggestionCoordinator {
             clipboardContext: clipboardContext,
             visualContextSummary: visualContextSummary,
             historyExamples: historyExamples(for: context),
-            learnedVocabulary: learnedVocabulary(for: context)
+            learnedVocabulary: learnedVocabulary(for: context),
+            recentWindow: recentWindow(for: context)
         )
         latestGenerationNumber = context.generation
         let request = requestBuildResult.request
@@ -366,7 +367,8 @@ extension SuggestionCoordinator {
             clipboardContext: clipboardContext,
             visualContextSummary: visualContextSummary,
             historyExamples: historyExamples(for: context),
-            learnedVocabulary: learnedVocabulary(for: context)
+            learnedVocabulary: learnedVocabulary(for: context),
+            recentWindow: recentWindow(for: context)
         )
         latestGenerationNumber = context.generation
         let request = requestBuildResult.request
@@ -439,7 +441,8 @@ extension SuggestionCoordinator {
                 ? visualContextCoordinator.excerpt(for: context)
                 : nil,
             historyExamples: historyExamples(for: context),
-            learnedVocabulary: learnedVocabulary(for: context)
+            learnedVocabulary: learnedVocabulary(for: context),
+            recentWindow: recentWindow(for: context)
         )
         let request = requestBuildResult.request
         let suggestionEngine = suggestionEngine

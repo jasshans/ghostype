@@ -248,6 +248,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// The cached learned vocabulary for prompt conditioning. Optional so test rigs run without
     /// it; the provider itself returns nothing while memory is off or for the endpoint engine.
     let memoryContext: (any SuggestionMemoryContextProviding)?
+    /// The window the user just left. Optional like the providers above.
+    let recentWindowProvider: (any RecentWindowProviding)?
 
     /// A screen capture produced new context for `identity`'s field (see `onInjectedContextReady`).
     private func handleVisualContextReady(_ identity: FocusedInputIdentity) {
@@ -299,6 +301,12 @@ final class SuggestionCoordinator: ObservableObject {
         }
     }
 
+    /// The window left before this field. Not pinned: it only changes with an app switch, and it must
+    /// go when its time is up.
+    func recentWindow(for context: FocusedInputContext) -> [String] {
+        recentWindowProvider?.section(typingIn: context.processIdentifier) ?? []
+    }
+
     /// Learned vocabulary for this request, for every request built from it. Like the history
     /// examples, every request kind passes the same words so their prompts share one head. The
     /// provider owns the endpoint-engine and feature-off gates, so callers never branch.
@@ -342,6 +350,7 @@ final class SuggestionCoordinator: ObservableObject {
         historyProvider: (any SuggestionHistoryProviding)? = nil,
         memoryRecorder: (any SuggestionMemoryRecording)? = nil,
         memoryContext: (any SuggestionMemoryContextProviding)? = nil,
+        recentWindowProvider: (any RecentWindowProviding)? = nil,
         userDefaults: UserDefaults = .standard
     ) {
         let storedTotalTabAcceptedWordCount = userDefaults.integer(
@@ -369,6 +378,7 @@ final class SuggestionCoordinator: ObservableObject {
         self.historyProvider = historyProvider
         self.memoryRecorder = memoryRecorder
         self.memoryContext = memoryContext
+        self.recentWindowProvider = recentWindowProvider
         self.userDefaults = userDefaults
         settingsSnapshot = suggestionSettings.snapshot
         // These collaborators isolate "how overlay/logging works" from "when the coordinator

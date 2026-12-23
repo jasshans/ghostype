@@ -47,7 +47,8 @@ enum SuggestionRequestFactory {
         clipboardContext: String? = nil,
         visualContextSummary: String? = nil,
         historyExamples: [String] = [],
-        learnedVocabulary: [String] = []
+        learnedVocabulary: [String] = [],
+        recentWindow: [String] = []
     ) -> SuggestionRequestBuildResult {
         let prefixText = truncatedPromptPrefix(
             from: context.precedingText,
@@ -134,6 +135,8 @@ enum SuggestionRequestFactory {
             surfaceContext: surfaceContext,
             historyExamples: activeHistoryExamples,
             learnedVocabulary: activeLearnedVocabulary,
+            // Another window's text is screen text: it never reaches a network engine.
+            recentWindow: settings.selectedEngine == .openAICompatible ? nil : recentWindow.first,
             contextBudget: settings.selectedEngine == .openAICompatible ? 2400 : BaseCompletionPromptRenderer.defaultContextBudget,
             maxScreenCharacters: settings.selectedEngine == .openAICompatible ? 500 : configuration.maxScreenCharacters,
             screenPriority: settings.selectedEngine == .openAICompatible ? 30 : 45,
