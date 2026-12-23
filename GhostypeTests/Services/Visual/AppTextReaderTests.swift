@@ -54,6 +54,33 @@ final class AppTextReaderTests: XCTestCase {
         }
     }
 
+    /// A web chat publishes its messages but not the words inside a picture someone sent.
+    func test_readsTheTextInPicturesNearTheField() async throws {
+        var chat = AppWindowText(title: "Chat", urls: [], lines: (1...4).map {
+            .init(text: "Message number \($0) about the presents we still have to buy for the family", confidence: 1,
+                  boundingBox: CGRect(x: 0, y: 0.9 - Double($0) * 0.2, width: 1, height: 0.05))
+        }, frame: window)
+        // Between the second and the third message; the other one is in a side column.
+        chat.pictures = [CGRect(x: 0.1, y: 0.35, width: 0.4, height: 0.12), CGRect(x: 40, y: 0.35, width: 0.4, height: 0.12)]
+        let screen = PictureScreen()
+        let ocr = PictureText()
+        let generator = ScreenshotContextGenerator(
+            screenshotService: screen, textExtractor: ocr, appTextReader: FakeReader(window: chat), readsAppText: { true }
+        )
+        let field = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "")
+        let first = try await generator.generateContext(for: field, configuration: .local)
+        let lines = first.text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 5)
+        XCTAssertTrue(lines[1].hasPrefix("Message number 2"))
+        XCTAssertEqual(lines[2], "Foldable charger for three devices")
+
+        // Typing changes other pixels; the picture is not read again.
+        screen.draft = 0.5
+        let second = try await generator.generateContext(for: field, configuration: .local)
+        XCTAssertEqual(second.text, first.text)
+        XCTAssertEqual(ocr.reads, 1)
+    }
+
     /// A busy app keeps the last excerpt once instead of swapping to a screenshot and back. Text from
     /// the app also keeps words that only look like recognition errors.
     func test_busyAppKeepsTheLastExcerptOnce() async throws {
@@ -88,7 +115,11 @@ final class AppTextReaderTests: XCTestCase {
         draft.string = "My own draft"
         let covered = NSTextField(labelWithString: "Inbox row behind the floating composer")
         covered.frame = CGRect(x: 40, y: 40, width: 300, height: 20)
-        [covered, label, secret, draft].forEach(content.addSubview)
+        let photo = NSImageView(frame: CGRect(x: 20, y: 240, width: 200, height: 120))
+        photo.image = NSImage(size: photo.frame.size)
+        let avatar = NSImageView(frame: CGRect(x: 300, y: 300, width: 40, height: 40))
+        avatar.image = NSImage(size: avatar.frame.size)
+        [photo, avatar, covered, label, secret, draft].forEach(content.addSubview)
         host.contentView = content
         host.makeKeyAndOrderFront(nil)
         host.makeFirstResponder(draft)
@@ -104,6 +135,8 @@ final class AppTextReaderTests: XCTestCase {
         XCTAssertFalse(text.contains("hunter2"))
         XCTAssertFalse(text.contains("My own draft"))
         XCTAssertFalse(text.contains("behind the floating composer"))
+        XCTAssertEqual(read.pictures.count, 1, "the photo, not the avatar")
+        XCTAssertEqual(read.pictures.first.map { $0.width * read.frame.width } ?? 0, 200, accuracy: 4)
     }
 
     private func piece(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat) -> AppTextFragment {
@@ -116,6 +149,32 @@ private final class SequenceReader: AppTextReading, @unchecked Sendable {
     var window: AppWindowText?
     func readAroundFocus(processIdentifier: pid_t) async -> AppWindowText? { window }
     func readWindow(processIdentifier: pid_t) async -> AppWindowText? { window }
+}
+
+private final class PictureScreen: WindowScreenshotCapturing {
+    /// Gray level of the composer at the bottom, which changes while typing.
+    var draft: CGFloat = 1
+
+    func captureSnapshot(
+        around context: FocusedInputSnapshot, snapshotDimension: Int, capturesEntireWindow: Bool
+    ) async throws -> CapturedWindowScreenshot {
+        let canvas = CGContext(data: nil, width: 200, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        canvas.setFillColor(gray: draft, alpha: 1)
+        canvas.fill(CGRect(x: 0, y: 0, width: 200, height: 20))
+        return CapturedWindowScreenshot(image: canvas.makeImage()!, windowTitle: "Chat")
+    }
+}
+
+private final class PictureText: ScreenTextExtracting {
+    var reads = 0
+    func extractText(from image: CGImage) async throws -> ExtractedScreenText {
+        reads += 1
+        let text = "Foldable charger for three devices"
+        return ExtractedScreenText(text: text, lineCount: 1, lines: [
+            .init(text: text, confidence: 0.9, boundingBox: CGRect(x: 0.2, y: 0.4, width: 0.6, height: 0.2))
+        ])
+    }
 }
 
 private struct NoScreenshot: WindowScreenshotCapturing {

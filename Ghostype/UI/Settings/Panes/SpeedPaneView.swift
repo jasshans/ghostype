@@ -190,7 +190,7 @@ struct SpeedPaneView: View {
                 SettingsRowLabel(
                     title: "Read text directly from apps",
                     description: "Asks the app for its text instead of reading a screenshot. Quicker, and no misread words. " +
-                        "If an app shares too little, Ghostype takes the screenshot as before.",
+                        "Ghostype still takes a screenshot for pictures near your cursor, or if an app shares too little.",
                     tradeoff: "Turn it off if suggestions ignore what is on screen in an app you use a lot.",
                     systemImage: "text.alignleft"
                 )
