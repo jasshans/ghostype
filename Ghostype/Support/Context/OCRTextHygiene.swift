@@ -234,12 +234,14 @@ nonisolated enum OCRTextHygiene {
         lines: [OCRLine],
         fieldText: String,
         maxLines: Int = 40,
-        maxChars: Int = 2000
+        maxChars: Int = 2000,
+        isRecognized: Bool = true
     ) -> String {
         var filtered = dropLowConfidence(lines)
         filtered = dropReplacementCharacter(filtered)
         filtered = dropHighSymbolDensity(filtered)
-        filtered = dropDigitSubstitution(filtered)
+        // Text the app gave us has no misread letters: "k8s" or a document link is really there.
+        if isRecognized { filtered = dropDigitSubstitution(filtered) }
         filtered = dropLowWordCharacterRatio(filtered)
         filtered = strip(lines: filtered, fieldText: fieldText)
 

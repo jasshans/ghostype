@@ -248,6 +248,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// The cached learned vocabulary for prompt conditioning. Optional so test rigs run without
     /// it; the provider itself returns nothing while memory is off or for the endpoint engine.
     let memoryContext: (any SuggestionMemoryContextProviding)?
+    /// The empty field whose context was loaded last, and when (see `preloadEmptyField`).
+    var emptyFieldPreload: (session: String, uptime: TimeInterval)?
     /// The window the user just left. Optional like the providers above.
     let recentWindowProvider: (any RecentWindowProviding)?
 
@@ -267,7 +269,7 @@ final class SuggestionCoordinator: ObservableObject {
         // The visible suggestion still continues this exact draft: a new message arrived or a page
         // moved. Keep it, and read the new screen text into the model for the next one.
         if let live = focusModel.snapshot.context, visibleSuggestionContinues(live) {
-            prewarmEngineForCurrentField(rawContext: live)
+            prewarmBehindVisibleSuggestion(rawContext: live)
             return
         }
         // A host may expose identical URL/title/geometry for two chats. Changed screen text is
@@ -278,6 +280,16 @@ final class SuggestionCoordinator: ObservableObject {
         clearSuggestion()
         hideOverlay(reason: "Overlay hidden because screen context changed.")
         schedulePredictionForCurrentFocusIfPossible(matching: identity)
+    }
+
+    /// Reading a changed prompt stops whatever the model is still writing, and the words it had by then
+    /// would count as its whole answer. So this waits while the suggestion or its continuation is not
+    /// finished; the next request then reads the new screen text itself.
+    private func prewarmBehindVisibleSuggestion(rawContext: FocusedInputSnapshot) {
+        guard case .ready = state, preparedContinuation == nil || preparedContinuation?.text != nil else { return }
+        // A prefetch was built on the old screen text, and a cancelled one is not cached.
+        continuationPrefetchTask?.cancel()
+        prewarmEngineForCurrentField(rawContext: rawContext)
     }
 
     /// Whether the visible suggestion was made for the text now in `live`, letters typed through it
@@ -303,8 +315,8 @@ final class SuggestionCoordinator: ObservableObject {
 
     /// The window left before this field. Not pinned: it only changes with an app switch, and it must
     /// go when its time is up.
-    func recentWindow(for context: FocusedInputContext) -> [String] {
-        recentWindowProvider?.section(typingIn: context.processIdentifier) ?? []
+    func recentWindow(for context: FocusedInputContext) -> RecentWindowText? {
+        recentWindowProvider?.text(typingIn: context.processIdentifier)
     }
 
     /// Learned vocabulary for this request, for every request built from it. Like the history

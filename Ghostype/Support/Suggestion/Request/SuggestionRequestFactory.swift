@@ -48,7 +48,7 @@ enum SuggestionRequestFactory {
         visualContextSummary: String? = nil,
         historyExamples: [String] = [],
         learnedVocabulary: [String] = [],
-        recentWindow: [String] = []
+        recentWindow: RecentWindowText? = nil
     ) -> SuggestionRequestBuildResult {
         let prefixText = truncatedPromptPrefix(
             from: context.precedingText,
@@ -80,7 +80,9 @@ enum SuggestionRequestFactory {
         // The OpenAI-compatible engine may point at a network URL, so the visual-context
         // excerpt is dropped for it here — the one pure place every request passes through.
         // On-device engines (Apple Intelligence, local llama) keep their budgeted excerpt.
-        let boundedVisualContextSummary = settings.selectedEngine == .openAICompatible
+        // A screen text limit with no room for text is the user's "off", for every engine.
+        let isScreenTextOff = configuration.maxScreenCharacters <= BaseCompletionPromptRenderer.screenLabel.count
+        let boundedVisualContextSummary = settings.selectedEngine == .openAICompatible || isScreenTextOff
             ? nil
             : activeVisualContextSummary(
                 rawSummary: visualContextSummary,
@@ -136,7 +138,7 @@ enum SuggestionRequestFactory {
             historyExamples: activeHistoryExamples,
             learnedVocabulary: activeLearnedVocabulary,
             // Another window's text is screen text: it never reaches a network engine.
-            recentWindow: settings.selectedEngine == .openAICompatible ? nil : recentWindow.first,
+            recentWindow: settings.selectedEngine == .openAICompatible ? nil : recentWindow,
             contextBudget: settings.selectedEngine == .openAICompatible ? 2400 : BaseCompletionPromptRenderer.defaultContextBudget,
             maxScreenCharacters: settings.selectedEngine == .openAICompatible ? 500 : configuration.maxScreenCharacters,
             screenPriority: settings.selectedEngine == .openAICompatible ? 30 : 45,
@@ -337,8 +339,8 @@ enum SuggestionRequestFactory {
         var sanitizedSummary = PromptContextSanitizer.sanitize(rawSummary, maxCharacters: limit)
         // CJK and code can cost far more tokens per character than English. Reserve space for
         // Apple's instructions, caret text and clipboard instead of filling its shared 4K window
-        // with screen text alone. Native llama additionally allocates the complete prompt by token.
-        if engine != .openAICompatible {
+        // with screen text alone. Native llama allocates the complete prompt by token instead.
+        if engine == .appleIntelligence {
             sanitizedSummary = shrinkToVisualBudget(sanitizedSummary)
         }
         guard !sanitizedSummary.isEmpty,

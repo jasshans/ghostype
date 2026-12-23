@@ -17,12 +17,13 @@ nonisolated enum VisualContextExcerptSelector {
         fieldText: String,
         focusBounds: CGRect?,
         maxCharacters: Int,
-        maxTokens: Int = .max
+        maxTokens: Int = .max,
+        isRecognized: Bool = true
     ) -> String {
         guard maxCharacters > 0, maxTokens > 0 else { return "" }
         var seen = Set<String>()
         let candidates = lines.enumerated().compactMap { index, line -> Candidate? in
-            let cleaned = OCRTextHygiene.clean(lines: [line], fieldText: fieldText, maxChars: maxCharacters)
+            let cleaned = OCRTextHygiene.clean(lines: [line], fieldText: fieldText, maxChars: maxCharacters, isRecognized: isRecognized)
             // Confidence/line hygiene has already removed corrupt recognition. The legacy
             // token-level OCR filter drops every number and unrecognized English word, erasing
             // deadlines, amounts and names. Preserve those facts in the richer local excerpt.
