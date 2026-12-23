@@ -59,6 +59,13 @@ final class TypingHistoryPhrasePredictorTests: XCTestCase {
         XCTAssertNil(predictor(history).continuation(after: "please let me know ", limits: limits))
     }
 
+    func test_repeatsInsideOneTextAreNoHabit() {
+        let history = [Array(repeating: "I want you to fix the prediction it's not good.", count: 5).joined(separator: " ")]
+
+        XCTAssertNil(predictor(history).continuation(after: "so the prediction it's not good. ", limits: limits))
+        XCTAssertNil(predictor(history).continuation(after: "I want you to ", limits: limits))
+    }
+
     func test_singleWordShortcutNeedsStrongerEvidence() {
         let three = Array(repeating: "Thanks for the update.\nBest regards, Senad\nImperum", count: 3)
         let six = Array(repeating: "Thanks for the update.\nBest regards, Senad\nImperum", count: 6)

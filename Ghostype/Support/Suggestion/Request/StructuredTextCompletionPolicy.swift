@@ -17,7 +17,7 @@ import Foundation
 /// Ownership and data flow:
 /// The coordinator's deterministic wrapper (`TypingHistoryPhraseEngine`) builds an
 /// `Input` from the already-assembled `SuggestionRequest` and asks for a completion
-/// before the n-gram fast path. The policy owns no state, reads no settings, and
+/// before the typing-history fast path. The policy owns no state, reads no settings, and
 /// collects nothing: every evidence string it sees was already gathered for the prompt
 /// under the existing local-only, opt-in rules. It lives for one call.
 ///
@@ -101,7 +101,7 @@ nonisolated enum StructuredTextCompletionPolicy {
         let raw = String(precedingText.reversed().prefix(while: { !$0.isWhitespace }).reversed())
         let token = String(raw.drop(while: { "(\"'“‘«‹<[{".contains($0) }))
         guard token.count >= 3, token.allSatisfy(isTokenCharacter) else { return nil }
-        // A plain word is the n-gram engine's job. Structured means the token carries
+        // A plain word is the model's job. Structured means the token carries
         // at least one structural character.
         guard token.contains(where: { "@./".contains($0) }) else { return nil }
         return token

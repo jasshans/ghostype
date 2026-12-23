@@ -7,9 +7,10 @@ import Foundation
 /// answers those instantly and in the user's exact wording, which a general model can only guess.
 ///
 /// It is intentionally strict. A continuation is offered only when the same three words were
-/// followed by the same next word at least `minimumCount` times and in at least `minimumShare` of
+/// followed by the same next word in at least `minimumCount` texts and in at least `minimumShare` of
 /// cases, and the chain stops at the first word history is unsure about. Anything less confident
-/// falls through to the model, so a shortcut is either clearly right or absent.
+/// falls through to the model, so a shortcut is either clearly right or absent. Repeats inside one
+/// text count once: a message that says one sentence five times is no habit.
 ///
 /// Built off the main actor; `continuation(after:)` runs on the main actor per request and is a
 /// handful of dictionary lookups.
@@ -93,8 +94,8 @@ nonisolated struct TypingHistoryPhrasePredictor: Sendable {
         }
     }
 
-    /// Next-token counts for every context of `contextLength` words seen at least `minimumCount`
-    /// times; `context` builds the key for the words just before `index`.
+    /// In how many texts each token follows each context of `contextLength` words that occurs at least
+    /// `minimumCount` times; `context` builds the key for the words just before `index`.
     ///
     /// Two passes keep memory bounded: count every context first, then collect next-token counts
     /// only for contexts frequent enough to ever produce a shortcut.
@@ -112,9 +113,11 @@ nonisolated struct TypingHistoryPhrasePredictor: Sendable {
         }
         var continuations: [Key: [Int32: Int32]] = [:]
         for ids in sequences where ids.count > contextLength {
+            var counted: [Key: Set<Int32>] = [:]
             for index in contextLength..<ids.count {
                 let key = context(ids, index)
-                guard let count = contextCounts[key], count >= minimumCount else { continue }
+                guard let count = contextCounts[key], count >= minimumCount,
+                      counted[key, default: []].insert(ids[index]).inserted else { continue }
                 continuations[key, default: [:]][ids[index], default: 0] += 1
             }
         }

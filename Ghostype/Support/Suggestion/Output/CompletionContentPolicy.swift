@@ -15,9 +15,10 @@ import Foundation
 ///   continuation. Measured live on a small base model mid-word: it happens on short
 ///   partial words with thin context.
 /// - Copying: the completion restarts the words the user just wrote (". Hi Sarah, thanks for s"
-///   right after "Hi Sarah, thanks for s"). Only the tail before the caret counts: a document that
-///   repeats a paragraph elsewhere makes reproducing it the right prediction (measured live in a
-///   note holding the same paragraph twice, a whole-window rule threw away 168 of 179 completions).
+///   right after "Hi Sarah, thanks for s") or starts a sentence of the text over. Copies of anything
+///   else pass: a document that repeats a paragraph elsewhere makes reproducing it the right
+///   prediction (measured live in a note holding the same paragraph twice, a whole-window rule threw
+///   away 168 of 179 completions).
 enum CompletionContentPolicy {
     enum Rejection: Equatable {
         case noWordContent
@@ -32,6 +33,8 @@ enum CompletionContentPolicy {
     static let copiedRunWords = 4
     /// Characters before the caret the copied run is taken from.
     static let copySearchWindow = 120
+    /// Characters before the caret searched for a sentence the completion starts over.
+    static let sentenceSearchWindow = 2000
 
     /// Punctuation that closes or continues the previous word and never starts a new one.
     private static let closingPunctuation: Set<Character> = [",", ".", ";", ":", "!", "?", "…"]
@@ -55,7 +58,8 @@ enum CompletionContentPolicy {
         if isRepetitive(completion) {
             return .repetitiveContent
         }
-        if copiesPrecedingText(completion, precedingText: precedingText) {
+        if copiesPrecedingText(completion, precedingText: precedingText)
+            || restartsSentence(completion, precedingText: precedingText) {
             return .copiesPrecedingText
         }
         return nil
@@ -116,8 +120,52 @@ enum CompletionContentPolicy {
         return false
     }
 
+    /// True when the sentence being written, completion included, copies an earlier one word for word
+    /// from its start. The rule above misses that: a suggestion is shorter than most sentences, so
+    /// accepting word after word wrote the same sentence forever.
+    ///
+    /// The sentence right before always counts. An older one counts only while the new sentence
+    /// has at most one word, and not when the text is already being written out a second time.
+    static func restartsSentence(
+        _ completion: String, precedingText: String, minimumWords: Int = copiedRunWords
+    ) -> Bool {
+        let text = String(precedingText.suffix(sentenceSearchWindow))
+        var earlier: [String] = []
+        var starts: [Int] = []
+        var sentence = text.startIndex
+        for index in text.indices where endsSentence(in: text, at: index) {
+            let words = contentWords(String(text[sentence...index]))
+            if !words.isEmpty { starts.append(earlier.count) }
+            earlier += words
+            sentence = text.index(after: index)
+        }
+        let typed = String(text[sentence...])
+        let copy = contentWords(typed + completion)
+        guard copy.count >= minimumWords else { return false }
+        let all = earlier + copy
+        let lead = earlier.suffix(copiedRunWords)
+        return starts.contains { start in
+            guard zip(copy, all[start...]).allSatisfy({ $0 == $1 }) else { return false }
+            let isRetyped = start >= copiedRunWords && lead.elementsEqual(earlier[..<start].suffix(copiedRunWords))
+            return start == starts.last || (contentWords(typed).count < 2 && !isRetyped)
+        }
+    }
+
+    /// The same from the first word on, for words still being generated: they wait until it is clear
+    /// that they say something new, instead of showing up and vanishing at the fourth word.
+    static func mayRestartSentence(_ partial: String, for request: SuggestionRequest) -> Bool {
+        restartsSentence(partial, precedingText: request.context.precedingText, minimumWords: 1)
+    }
+
+    private static func endsSentence(in text: String, at index: String.Index) -> Bool {
+        let character = text[index]
+        return character.isNewline || "!?:;…".contains(character) || character.isCJKSentenceTerminator
+            || (character == "." && SentenceBoundaryClassifier.isTerminalPeriod(in: text, at: index))
+    }
+
     private static func contentWords(_ text: String) -> [String] {
         text.lowercased()
+            .replacingOccurrences(of: "’", with: "'")
             .split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" })
             .map(String.init)
     }
