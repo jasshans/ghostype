@@ -31,11 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install / verify XcodeGen
-        run: |
-          if ! command -v xcodegen >/dev/null; then
-            brew install xcodegen
-          fi
-          xcodegen --version
+        run: scripts/install_xcodegen.sh
 
       - name: Regenerate project
         run: xcodegen generate
