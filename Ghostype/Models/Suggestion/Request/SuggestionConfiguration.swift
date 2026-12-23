@@ -312,18 +312,18 @@ enum SpeedSettings {
     /// The hint shown next to each box: what the chosen number trades.
     static func screenCharactersHint(_ value: Int) -> String {
         switch value {
-        case 3000...: "High: most screen detail, slowest after the screen changes"
+        case 3000...: "High: most detail"
         case 1500..<3000: "Medium: balanced"
-        case 1..<1500: "Low: fastest, little screen detail"
-        default: "Off: no screen text in the prompt"
+        case 1..<1500: "Low: fastest"
+        default: "Off: no screen text"
         }
     }
 
     static func promptTokensHint(_ value: Int) -> String {
         switch value {
-        case 1500...: "High: full context, slowest when the prompt is re-read"
+        case 1500...: "High: full context"
         case 900..<1500: "Medium: balanced"
-        default: "Low: fastest, least context"
+        default: "Low: fastest"
         }
     }
 
