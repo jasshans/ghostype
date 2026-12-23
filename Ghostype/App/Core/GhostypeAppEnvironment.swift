@@ -316,6 +316,10 @@ final class GhostypeAppEnvironment {
             memoryRecorder: memoryRecorder
         )
 
+        let recentWindowMemory = Self.makeRecentWindowMemory(
+            suggestionSettings: suggestionSettings, permissionManager: permissionManager, isTestHost: isTestHost
+        )
+
         let interactionState = SuggestionInteractionState()
         let workController = SuggestionWorkController()
         // Constructed once at app scope so the underlying `NSSpellChecker` document tag survives
@@ -352,7 +356,8 @@ final class GhostypeAppEnvironment {
             dailyCompletionStats: dailyCompletionStats,
             historyProvider: typingHistoryStore,
             memoryRecorder: memoryRecorder,
-            memoryContext: memoryContextProvider
+            memoryContext: memoryContextProvider,
+            recentWindowProvider: recentWindowMemory
         )
 
         // The emoji picker is a sibling to the suggestion coordinator. It reuses the input monitor,
@@ -502,6 +507,20 @@ final class GhostypeAppEnvironment {
 
         observePowerSourceProfileSwitching()
         observeOpenAICompatibleSelection()
+    }
+
+    /// Separate from `init()` for SwiftLint's complexity cap. A Mac without Screen Recording gets no
+    /// screen text, so no other window is read there either.
+    private static func makeRecentWindowMemory(
+        suggestionSettings: SuggestionSettingsModel, permissionManager: PermissionManager, isTestHost: Bool
+    ) -> RecentWindowMemory {
+        let memory = RecentWindowMemory(reader: AppTextReader()) { [weak suggestionSettings, weak permissionManager] bundle, urls in
+            SpeedSettings.isRecentWindowEnabled(.standard) && permissionManager?.screenRecordingGranted == true
+                && suggestionSettings?.snapshot.allowsRememberingWindow(bundleIdentifier: bundle, urls: urls) == true
+        }
+        // Tests must not read the windows of the Mac they run on.
+        if !isTestHost { memory.start() }
+        return memory
     }
 
     /// Builds the personal n-gram engine from typing history on a background thread and

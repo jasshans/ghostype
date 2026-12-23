@@ -241,7 +241,8 @@ extension SuggestionCoordinator {
                     ? self.visualContextCoordinator.excerpt(for: prewarmContext)
                     : nil,
                 historyExamples: self.historyExamples(for: prewarmContext),
-                learnedVocabulary: self.learnedVocabulary(for: prewarmContext)
+                learnedVocabulary: self.learnedVocabulary(for: prewarmContext),
+                recentWindow: self.recentWindow(for: prewarmContext)
             ).request
             await suggestionEngine.prewarm(for: request)
         }

@@ -46,6 +46,7 @@ enum BaseCompletionPromptRenderer {
         surfaceContext: SurfaceContext? = nil,
         historyExamples: [String] = [],
         learnedVocabulary: [String] = [],
+        recentWindow: String? = nil,
         usesCompactSurfaceContext: Bool = false,
         contextBudget: Int = defaultContextBudget,
         maxScreenCharacters: Int = 4000,
@@ -78,6 +79,13 @@ enum BaseCompletionPromptRenderer {
             // the whole blob lands.
             sections.append(Self.contextSection("notes", "Notes the writer keeps in mind: \(notes)", priority: 40, maxChars: 1300))
         }
+        // Fixed for the field session, and the first to go when space is short.
+        sections += Self.nonEmpty(recentWindow).map { text in
+            [PromptSection(
+                name: "recent-window", content: text, priority: 33, minChars: 0,
+                maxChars: RecentWindowMemory.maximumCharacters, truncation: .wholeLines
+            )]
+        } ?? []
         // Sections are ordered from least to most volatile so a change invalidates as little of the
         // cached prompt as possible: everything after the first changed byte is re-decoded. The
         // clipboard is pinned per field and the screen excerpt only changes on a material update
