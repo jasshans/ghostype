@@ -162,6 +162,8 @@ enum SuggestionTextNormalizer {
             normalized = String(normalized.drop(while: { $0.isWhitespace }))
         }
 
+        normalized = SeenCurrency.corrected(normalized, precedingText: request.context.precedingText, seenIn: request.prompt)
+
         // Final safety gate: never surface control characters, replacement glyphs, or
         // whitespace-only output as ghost text. Returning empty makes the coordinator treat this
         // as "no suggestion" and regenerate rather than insert junk on Tab.

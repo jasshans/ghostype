@@ -45,7 +45,7 @@ final class RecentWindowMemoryTests: XCTestCase {
     /// A photo open in a viewer publishes no text at all; a chat behind a photo publishes only the chat.
     func test_carriesTheWordsOfAPictureFromAnotherApp() async {
         for lines in [[], ["Ana found this one for the trip"]] {
-            let words = ["Foldable Charger", "25", "www.mobileorigin.com"]
+            let words = ["Foldable Charger", "25", "$149.99", "www.mobileorigin.com"]
             var viewer = window(lines: lines)
             if !lines.isEmpty { viewer.pictures = [CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)] }
             let memory = RecentWindowMemory(reader: FakeReader(window: viewer), pictureReader: FakePictures(words: words)) { _, _ in true }
@@ -54,7 +54,7 @@ final class RecentWindowMemoryTests: XCTestCase {
             await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
             XCTAssertEqual(
                 memory.text(typingIn: field(902), screen: nil)?.body,
-                (["Foldable Charger", "www.mobileorigin.com"] + lines).joined(separator: "\n")
+                (["Foldable Charger", "$149.99", "www.mobileorigin.com"] + lines).joined(separator: "\n")
             )
         }
     }

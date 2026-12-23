@@ -84,6 +84,34 @@ final class AppTextReaderTests: XCTestCase {
 
     /// A busy app keeps the last excerpt once instead of swapping to a screenshot and back. Text from
     /// the app also keeps words that only look like recognition errors.
+    /// Vision reads small raised cents as further digits of the price.
+    func test_readsRaisedCentsAsCents() async throws {
+        for (raised, expected) in [(true, "$149.99"), (false, "$14999")] {
+            let canvas = CGContext(
+                data: nil, width: 600, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            canvas.setFillColor(CGColor(gray: 1, alpha: 1))
+            canvas.fill(CGRect(x: 0, y: 0, width: 600, height: 300))
+            var ink = CGRect.null
+            func draw(_ text: String, size: CGFloat, at point: CGPoint) {
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NSFont.boldSystemFont(ofSize: size)]))
+                canvas.textPosition = point
+                ink = ink.union(CTLineGetImageBounds(line, canvas))
+                canvas.textPosition = point
+                CTLineDraw(line, canvas)
+            }
+            draw("149", size: 100, at: CGPoint(x: 120, y: 100))
+            draw("$", size: raised ? 50 : 100, at: CGPoint(x: raised ? 85 : 55, y: raised ? 135 : 100))
+            draw("99", size: raised ? 50 : 100, at: CGPoint(x: ink.maxX + 4, y: raised ? 135 : 100))
+            let image = canvas.makeImage()!
+            let box = CGRect(x: ink.minX / 600, y: ink.minY / 300, width: ink.width / 600, height: ink.height / 300)
+            let reader = PictureTextReader(extractor: PriceText(box: box)) { _, _ in image }
+            let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+            let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+            XCTAssertEqual(lines.first?.map(\.text), [expected])
+        }
+    }
+
     func test_busyAppKeepsTheLastExcerptOnce() async throws {
         let reader = SequenceReader()
         let generator = ScreenshotContextGenerator(
@@ -181,5 +209,13 @@ private struct NoScreenshot: WindowScreenshotCapturing {
         around context: FocusedInputSnapshot, snapshotDimension: Int, capturesEntireWindow: Bool
     ) async throws -> CapturedWindowScreenshot {
         throw WindowScreenshotError.screenRecordingPermissionMissing
+    }
+}
+
+@MainActor
+private struct PriceText: ScreenTextExtracting {
+    let box: CGRect
+    func extractText(from image: CGImage) async throws -> ExtractedScreenText {
+        ExtractedScreenText(text: "$14999", lineCount: 1, lines: [.init(text: "$14999", confidence: 1, boundingBox: box)])
     }
 }
