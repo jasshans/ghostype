@@ -122,8 +122,10 @@ nonisolated enum CompletionSeamGuard {
         }
     }
 
+    /// `repairsMissingSpace` is for engines that lose the space before a new word. A base model writes
+    /// its own spaces, and there the repair cut `diss` + `apear` into two words.
     static func presentation(
-        precedingText: String, completion: String, isFinal: Bool,
+        precedingText: String, completion: String, isFinal: Bool, repairsMissingSpace: Bool = true,
         spellingAssessment: (String) -> SpellingAssessment
     ) -> PresentationDecision {
         if let reason = contentSuppression(precedingText: precedingText, completion: completion) {
@@ -131,8 +133,8 @@ nonisolated enum CompletionSeamGuard {
         }
         guard !completion.isEmpty else { return .wait }
         let prefix = CaretWordContext.unfinishedWord(in: precedingText)
-        if let prefix, let joined = joinedPresentation(prefix: prefix, completion: completion,
-                                                      isFinal: isFinal, spellingAssessment: spellingAssessment) {
+        if let prefix, let joined = joinedPresentation(prefix: prefix, completion: completion, isFinal: isFinal,
+                                                      repairsMissingSpace: repairsMissingSpace, spellingAssessment: spellingAssessment) {
             return joined
         }
         // A generated boundary cannot silently abandon a fragment. Repeating that fragment as
@@ -167,7 +169,7 @@ nonisolated enum CompletionSeamGuard {
     /// Examines only the lexical token touching the caret. Nil delegates code-like tokens to
     /// the ordinary continuation path; `.wait` means a natural-language word is still arriving.
     private static func joinedPresentation(
-        prefix: String, completion: String, isFinal: Bool,
+        prefix: String, completion: String, isFinal: Bool, repairsMissingSpace: Bool,
         spellingAssessment: (String) -> SpellingAssessment
     ) -> PresentationDecision? {
         guard let first = completion.first, first.isLetter || CaretWordContext.isConnector(first) else { return nil }
@@ -192,7 +194,7 @@ nonisolated enum CompletionSeamGuard {
             // Valid joins (`car` + `pet`), unknown vocabulary, and contraction fragments keep
             // their original semantics. The streaming boundary check above ensures `an` cannot
             // authorize a space before the model finishes generating `and`.
-            if isWholeWord(prefix), isWholeWord(ending),
+            if repairsMissingSpace, isWholeWord(prefix), isWholeWord(ending),
                spellingAssessment(prefix) == .known,
                spellingAssessment(String(ending)) == .known {
                 return .show(text: " " + completion, wordOnly: false)
@@ -412,17 +414,21 @@ nonisolated enum CompletionSeamGuard {
         for run in numberRuns(in: completion, carried: tailRun) {
             let digits = run.filter(\.isASCIIDigit)
             guard digits.count >= inventedNumberDigitThreshold else { continue }
-            if !typedDigits.contains(digits), !isDateOrYearRange(run) { return true }
+            if !typedDigits.contains(digits), !isDateOrAmount(run) { return true }
         }
         return false
     }
 
     /// Judges the whole run, so a phone number that merely contains a date-like part still counts.
-    private static func isDateOrYearRange(_ run: String) -> Bool {
+    private static func isDateOrAmount(_ run: String) -> Bool {
         let day = "(0?[1-9]|[12][0-9]|3[01])", month = "(0?[1-9]|1[0-2])", year = "(19|20)[0-9]{2}"
+        let date = "(\(day)\\.\(month)\\.\(year)|\(day)-\(month)-\(year)|\(year)\\.\(month)\\.\(day)|\(year)-\(month)-\(day))"
+        let hour = "([01]?[0-9]|2[0-3])"
+        // Whole thousands and hundreds only: "722.123.456" and "555-1234" are phone numbers.
+        let amount = "[1-9][0-9]{0,2}([. \u{00A0}][0-9]{3})*[. \u{00A0}]000"
         return [
-            "\(day)\\.\(month)\\.\(year)", "\(day)-\(month)-\(year)",
-            "\(year)\\.\(month)\\.\(day)", "\(year)-\(month)-\(day)", "\(year) ?- ?\(year)"
+            "\(date)( \(hour))?", "\(day)(\\.\(month))?-\(date)", "\(year) ?- ?\(year)", "\(amount)(-\(amount))?",
+            "[1-9][0-9]?00-[1-9][0-9]?00", "\(hour)\\.[0-5][0-9]-\(hour)\\.[0-5][0-9]"
         ].contains { run.range(of: "^(\($0))$", options: .regularExpression) != nil }
     }
 

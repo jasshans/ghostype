@@ -137,11 +137,25 @@ final class CompletionContentPolicyTests: XCTestCase {
 
     /// The refusal phrases matched inside longer words and inside "I can't help but…".
     func testRefusalPhrasesMatchWholePhrasesOnly() {
-        for prose in [" as an airline pilot for ten years", "works as an aid worker", "I can't help but smile", "I cannot help it"] {
+        for prose in [" as an airline pilot for ten years", "works as an aid worker", "I can't help but smile", "I cannot help it",
+                      "as an AI company", "as an AI-powered tool", "as an AI assistant for sales",
+                      "I can't help with the move on Saturday", "I cannot help this weekend"] {
             XCTAssertNil(CompletionContentPolicy.rejection(for: prose, precedingText: "He said"), prose)
         }
         for refusal in [" as an AI model", "As an AI, I", "I can't help with that", "Sorry, I cannot help"] {
             XCTAssertEqual(CompletionContentPolicy.rejection(for: refusal, precedingText: "He said"), .scaffolding, refusal)
+        }
+    }
+
+    /// Live 2026-12-23: after " - " the ghost showed "I'", then the copy it belonged to was withdrawn.
+    func testAWordStillBeingWrittenWaitsWhileItMayBecomeACopy() {
+        let text = "I'm going to try the new version. Let me see - "
+        let request = GhostypeTestFixtures.suggestionRequest(prefixText: text, precedingText: text)
+        for partial in ["I", "I'", "I'm", "I'm go", "I'm going to try"] {
+            XCTAssertTrue(CompletionContentPolicy.mayRestartSentence(partial, for: request), partial)
+        }
+        for partial in ["I'll", "I'm gone", "I ", "if"] {
+            XCTAssertFalse(CompletionContentPolicy.mayRestartSentence(partial, for: request), partial)
         }
     }
 }

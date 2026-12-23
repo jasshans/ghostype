@@ -146,7 +146,7 @@ enum SuggestionTextNormalizer {
         normalized = stripEchoPrefix(normalized, precedingText: request.context.precedingText)
         let collapsedByEcho = !beforeEchoStrip.isEmpty && normalized.isEmpty
 
-        if removedLeadingNewline, !request.isMultiLineEnabled,
+        if removedLeadingNewline,
            needsSeparatorForRemovedNewline(normalized, precedingText: request.context.precedingText) {
             normalized = " " + normalized
         }
@@ -237,7 +237,7 @@ enum SuggestionTextNormalizer {
     /// Ported from upstream Ghostype #879.
     private static func needsSeparatorForRemovedNewline(_ text: String, precedingText: String) -> Bool {
         guard let first = text.first, let last = precedingText.last,
-              first.isLetter || first.isNumber,
+              first.isLetter || first.isNumber || ("-*•".contains(first) && text.dropFirst().first == " "),
               // The model wrote no space here, so "state-of-the-" and "docs/" stay joined.
               last != "-", last != "/",
               !first.unicodeScalars.contains(where: CaretWordContext.isUnspacedScript),

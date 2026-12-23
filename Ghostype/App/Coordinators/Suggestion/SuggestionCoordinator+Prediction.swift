@@ -345,7 +345,7 @@ extension SuggestionCoordinator {
         }
         if settingsSnapshot.offerTypoCorrections,
            let trailingWord = CaretWordContext.committedWord(in: optimistic.precedingText)?.word,
-           spellChecker.isTypo(trailingWord) {
+           spellChecker.isTypo(trailingWord), !isWritingWithoutDictionary(optimistic.precedingText) {
             return
         }
 
@@ -684,6 +684,7 @@ extension SuggestionCoordinator {
             settings: TypoGate.Settings(offerTypoCorrections: settingsSnapshot.offerTypoCorrections),
             isTypo: { [personalTerms = PersonalDictionary.terms(userDefaults)] word in
                 !PersonalDictionary.contains(word, in: personalTerms) && spellChecker.isTypo(word)
+                    && !self.isWritingWithoutDictionary(rawContext.precedingText)
             },
             bestCorrection: {
                 bestCorrection(
@@ -735,7 +736,8 @@ extension SuggestionCoordinator {
         for word: String
     ) -> CompletionSeamGuard.SpellingAssessment {
         guard !PersonalDictionary.contains(word, in: PersonalDictionary.terms(userDefaults)),
-              spellChecker.isTypo(word) else {
+              spellChecker.isTypo(word),
+              !isWritingWithoutDictionary(focusModel.snapshot.context?.precedingText ?? "") else {
             return .known
         }
         return spellChecker.bestCorrection(for: word) == nil

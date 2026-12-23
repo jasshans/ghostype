@@ -70,4 +70,10 @@ final class WordPrefixIndexTests: XCTestCase {
         XCTAssertNil(WordCompletionFallback.suffix(for: "Ghost", references: ["Ghostype", "Ghostwriter"], dictionaryCandidates: []))
         XCTAssertNil(WordCompletionFallback.suffix(for: "schedu", references: [], dictionaryCandidates: []))
     }
+
+    func testVulgarDictionaryWordsAreNeverOffered() {
+        let candidates = [WordPrefixIndex.Candidate(word: "incest", frequency: 100), .init(word: "incentives", frequency: 10)]
+        XCTAssertNil(WordCompletionFallback.suffix(for: "ince", references: [], dictionaryCandidates: candidates))
+        XCTAssertEqual(WordCompletionFallback.suffix(for: "ince", references: ["incest"], dictionaryCandidates: candidates), "st")
+    }
 }

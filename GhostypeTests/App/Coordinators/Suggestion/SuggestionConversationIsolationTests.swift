@@ -116,6 +116,7 @@ final class SuggestionConversationIsolationTests: XCTestCase {
         rig.visualContext.onInjectedContextReady?(identity)
         XCTAssertTrue(rig.coordinator.overlayState.isVisible)
         XCTAssertNotNil(rig.interactionState.activeSession)
+        await waitUntil("The first capture is read ahead too") { !rig.engine.prewarmedRequests.isEmpty }
 
         rig.visualContext.onStateChange?(.ready, "Another conversation")
         rig.visualContext.onInjectedContextReady?(identity)

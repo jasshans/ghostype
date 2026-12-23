@@ -46,4 +46,14 @@ final class InventedNumberGuardTests: XCTestCase {
         XCTAssertTrue(invented("Ref ", "45.13.2026"))
         XCTAssertTrue(invented("Ref ", "2019 2023"))
     }
+
+    func testAmountsAndDateRangesAreNotPhoneNumbers() {
+        for text in ["1.250.000 lei", "1 250 000 lei", "12.500.000 euro", "15-20.07.2026", "28.07-02.08.2026", "15.12.2026 14:30",
+                     "2026-12-15 14:30", "1000-1500 euros", "10.000-15.000 lei", "10.00-11.30"] {
+            XCTAssertFalse(invented("We agreed on ", text), text)
+        }
+        for number in ["722.123.456", "722 123 456", "555-1234", "0722-123456", "12.12.2026 555 1234"] {
+            XCTAssertTrue(invented("Call me on ", number), number)
+        }
+    }
 }

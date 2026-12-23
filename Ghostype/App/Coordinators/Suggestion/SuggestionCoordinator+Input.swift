@@ -212,6 +212,11 @@ extension SuggestionCoordinator {
         }
     }
 
+    /// Puts the field's prompt back into the model after another feature used it.
+    func prewarmFocusedField() {
+        if let raw = focusModel.snapshot.context { prewarmEngineForCurrentField(rawContext: raw) }
+    }
+
     /// Fire-and-forget warmup that builds a minimal request shape for the current focus and asks
     /// the routed engine to prime itself. Generation 0 is intentional — prewarm requests must not
     /// burn real generation numbers, because those drive the stale-result drop logic.
@@ -307,7 +312,8 @@ extension SuggestionCoordinator {
             typingCadence.record(identityKey: context.focusedInputIdentityKey, characters: event.characters,
                                  at: ProcessInfo.processInfo.systemUptime)
         }
-        if event.kind == .dismissal, let session = interactionState.activeSession,
+        // Return and shortcuts clear a suggestion too; only Esc (53) says it was unwanted.
+        if event.kind == .dismissal, event.keyCode == 53, let session = interactionState.activeSession,
            let raw = focusModel.snapshot.context {
             let context = interactionState.materializeContext(from: raw)
             dismissalMemory.record(identityKey: context.suggestionSessionIdentityKey,

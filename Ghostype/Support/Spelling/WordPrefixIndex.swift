@@ -58,6 +58,15 @@ nonisolated enum WordCompletionFallback {
             .map(String.init))
     }
 
+    /// Dictionary words nobody wants to see appear unasked. The writer's own text may still hold them.
+    private static let neverOffered: Set<String> = [
+        "arse", "asshole", "bastard", "bitch", "bitches", "blowjob", "bondage", "boobs", "bullshit", "cocks", "cumshot",
+        "cunt", "dildo", "erotic", "erotica", "faggot", "fetish", "fuck", "fucked", "fucking", "genitals", "horny",
+        "incest", "masturbation", "motherfucker", "naked", "nigger", "nipples", "nude", "nudes", "nudity", "orgasm",
+        "orgy", "penis", "porn", "porno", "pornography", "pussy", "rape", "raped", "rapist", "sexy", "shemale", "shit",
+        "slut", "sluts", "threesome", "tits", "titties", "vagina", "vibrator", "voyeur", "whore", "whores"
+    ]
+
     /// Unique document/glossary matches take precedence. Corpus candidates need a clear frequency
     /// margin; frequency is a fallback ranking signal, never permission to change typed letters.
     static func suffix(
@@ -76,7 +85,8 @@ nonisolated enum WordCompletionFallback {
         } else {
             guard let first = dictionaryCandidates.first,
                   dictionaryCandidates.count == 1
-                    || Double(first.frequency) >= Double(dictionaryCandidates[1].frequency) * 4 else { return nil }
+                    || Double(first.frequency) >= Double(dictionaryCandidates[1].frequency) * 4,
+                  !neverOffered.contains(first.word) else { return nil }
             word = first.word
         }
         guard word.count > prefix.count,

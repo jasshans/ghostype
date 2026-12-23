@@ -248,6 +248,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// The cached learned vocabulary for prompt conditioning. Optional so test rigs run without
     /// it; the provider itself returns nothing while memory is off or for the endpoint engine.
     let memoryContext: (any SuggestionMemoryContextProviding)?
+    /// The last answer of `isWritingWithoutDictionary`; it only changes with a finished word.
+    var unsupportedLanguageMemo: (sample: String, isUnsupported: Bool)?
     /// The empty field whose context was loaded last, and when (see `preloadEmptyField`).
     var emptyFieldPreload: (session: String, uptime: TimeInterval)?
     /// The window the user just left. Optional like the providers above.
@@ -263,6 +265,8 @@ final class SuggestionCoordinator: ObservableObject {
             visualContextJustAppeared = false
             if interactionState.activeSession == nil {
                 schedulePredictionForCurrentFocusIfPossible(matching: identity)
+            } else if let live = focusModel.snapshot.context {
+                prewarmBehindVisibleSuggestion(rawContext: live)
             }
             return
         }

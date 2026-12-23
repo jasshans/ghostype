@@ -11,7 +11,7 @@ final class SuggestionCoordinatorWordCompletionTests: XCTestCase {
             let rig = makeCoordinatorRig(
                 snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "predictions come up"),
                 settingsSnapshot: GhostypeTestFixtures.settingsSnapshot(
-                    debounceMilliseconds: 1, streamSuggestionsWhileGenerating: streaming))
+                    selectedEngine: .appleIntelligence, debounceMilliseconds: 1, streamSuggestionsWhileGenerating: streaming))
             defer { rig.coordinator.stop() }
             rig.engine.partialTexts = streaming ? ["and it takes time "] : []
             rig.engine.resultProvider = { request in
@@ -76,11 +76,51 @@ final class SuggestionCoordinatorWordCompletionTests: XCTestCase {
         defer { rig.coordinator.stop() }
         rig.coordinator.schedulePrediction()
         await waitUntil { rig.interactionState.activeSession != nil }
-        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .dismissal))
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .dismissal, keyCode: 53))
         XCTAssertNil(rig.interactionState.activeSession)
         rig.coordinator.schedulePrediction()
         await waitUntil { rig.engine.requests.count == 2 && rig.coordinator.state == .idle }
         XCTAssertEqual(rig.overlayController.shownTexts, [" world"])
+    }
+
+    /// Live 2026-12-23: "diss" with Gemma's "apear" became "diss apear".
+    func testAModelThatWritesItsOwnSpacesNeverGetsAnInventedOne() async {
+        let rig = makeCoordinatorRig(
+            snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "predictions come up"),
+            settingsSnapshot: GhostypeTestFixtures.settingsSnapshot(selectedEngine: .llamaOpenSource, debounceMilliseconds: 1))
+        defer { rig.coordinator.stop() }
+        rig.engine.resultProvider = { request in
+            .init(generation: request.generation, rawText: "and it", text: "and it", latency: 0.01, spacingIsExact: true)
+        }
+        rig.coordinator.schedulePrediction()
+        await waitUntil { !rig.engine.requests.isEmpty && rig.coordinator.state == .idle }
+        XCTAssertFalse(rig.overlayController.shownTexts.contains { $0.hasPrefix(" ") })
+    }
+
+    func testReturnDoesNotCountAsDismissingTheSuggestion() async {
+        let rig = makeCoordinatorRig()
+        defer { rig.coordinator.stop() }
+        rig.coordinator.schedulePrediction()
+        await waitUntil { rig.interactionState.activeSession != nil }
+        _ = rig.coordinator.handleInputEvent(GhostypeTestFixtures.inputEvent(kind: .dismissal, keyCode: 36))
+        rig.coordinator.schedulePrediction()
+        await waitUntil { rig.interactionState.activeSession != nil }
+        XCTAssertEqual(rig.interactionState.activeSession?.remainingText, " world")
+    }
+
+    func testRomanianWithoutDiacriticsGetsNoEnglishCorrection() async {
+        let rig = makeCoordinatorRig(
+            snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Salut, nu am primit raspunsul si nu stiu "),
+            settingsSnapshot: GhostypeTestFixtures.settingsSnapshot(debounceMilliseconds: 1, offerTypoCorrections: true))
+        defer { rig.coordinator.stop() }
+        rig.coordinator.symSpellCorrector.loadForTesting(contents: "stir 100\n")
+        rig.engine.resultProvider = { request in
+            .init(generation: request.generation, rawText: "daca vii maine", text: "daca vii maine", latency: 0.01)
+        }
+        rig.coordinator.schedulePrediction()
+        await waitUntil { rig.interactionState.activeSession != nil }
+        XCTAssertEqual(rig.interactionState.activeSession?.kind, .continuation)
+        XCTAssertEqual(rig.interactionState.activeSession?.fullText, "daca vii maine")
     }
 
     func testShortPrefixKeepsFollowingWordsAfterAcceptingWordEnding() async {
