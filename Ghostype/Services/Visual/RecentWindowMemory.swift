@@ -106,6 +106,9 @@ final class RecentWindowMemory: RecentWindowProviding {
         self.isAllowed = isAllowed
     }
 
+    // Avoids the isolated-deinit back-deploy double-free that crashes app-hosted tests on macOS 15.
+    nonisolated deinit {}
+
     func start() {
         guard observer == nil else { return }
         current = NSWorkspace.shared.frontmostApplication.map(Self.app)
@@ -177,7 +180,9 @@ final class RecentWindowMemory: RecentWindowProviding {
             guard isSentence(text) || isInText && text.contains(" ") && text.filter(\.isLetter).count >= 2,
                   seen.insert(text).inserted else { return nil }
             guard !window.endsAtField else { return Line(text: text, rank: -Double(index)) }
-            return Line(text: text, rank: box.map { abs($0.midY - 0.5) + (isInText || paragraphs.isEmpty ? 0 : 1) } ?? Double(index))
+            guard let box else { return Line(text: text, rank: Double(index)) }
+            let distance = Double(box.midY - 0.5).magnitude
+            return Line(text: text, rank: isInText || paragraphs.isEmpty ? distance : distance + 1)
         }
     }
 
