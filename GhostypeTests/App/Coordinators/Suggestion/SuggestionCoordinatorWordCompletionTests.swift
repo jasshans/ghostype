@@ -226,6 +226,8 @@ final class SuggestionCoordinatorWordCompletionTests: XCTestCase {
             // Keep AX frozen beyond its 400 ms publication ceiling. Neither manual nor automatic
             // correction may interpret this old word as permission to replace it a second time.
             try? await Task.sleep(nanoseconds: 500_000_000)
+            // On a busy machine the ceiling's own timer fires later than the sleep above.
+            await waitUntil { !rig.engine.requests.isEmpty }
             XCTAssertEqual(rig.inserter.replacements.count, 1)
             XCTAssertNil(rig.interactionState.activeSession)
             XCTAssertEqual(rig.engine.requests.map(\.prefixText), ["Please receive "])
