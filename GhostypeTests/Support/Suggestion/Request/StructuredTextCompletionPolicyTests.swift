@@ -63,8 +63,8 @@ final class StructuredTextCompletionPolicyTests: XCTestCase {
 
     func testEmailDomainCompletesFromHistory() {
         let result = complete(
-            "write to bogdan@gm",
-            evidence: ["bogdan@gmail.com", "also bogdan@gmail.com"]
+            "write to andrei@gm",
+            evidence: ["andrei@gmail.com", "also andrei@gmail.com"]
         )
         XCTAssertEqual(result?.kind, .email)
         XCTAssertEqual(result?.text, "ail.com")
@@ -72,20 +72,20 @@ final class StructuredTextCompletionPolicyTests: XCTestCase {
 
     func testEmailDomainRefusesWhenTwoDomainsAreEquallyUsed() {
         XCTAssertNil(complete(
-            "write to bogdan@g",
-            evidence: ["bogdan@gmail.com", "bogdan@gmail.com",
-                       "bogdan@gmx.de", "bogdan@gmx.de"]
+            "write to andrei@g",
+            evidence: ["andrei@gmail.com", "andrei@gmail.com",
+                       "andrei@gmx.de", "andrei@gmx.de"]
         ))
     }
 
     func testEmailNeverInventsADomain() {
-        XCTAssertNil(complete("write to bogdan@"))
-        XCTAssertNil(complete("write to bogdan@somewhere"))
+        XCTAssertNil(complete("write to andrei@"))
+        XCTAssertNil(complete("write to andrei@somewhere"))
     }
 
     func testMalformedEmailRefuses() {
         XCTAssertNil(complete("a@@b.co", evidence: ["a@@b.com", "a@@b.com"]))
-        XCTAssertNil(complete(".bogdan@gm", evidence: [".bogdan@gmail.com", ".bogdan@gmail.com"]))
+        XCTAssertNil(complete(".andrei@gm", evidence: [".andrei@gmail.com", ".andrei@gmail.com"]))
     }
 
     // MARK: - Filenames
@@ -176,8 +176,8 @@ final class StructuredTextCompletionPolicyTests: XCTestCase {
 
     func testSecureFieldRefuses() {
         XCTAssertNil(complete(
-            "bogdan@gm",
-            evidence: ["bogdan@gmail.com", "bogdan@gmail.com"],
+            "andrei@gm",
+            evidence: ["andrei@gmail.com", "andrei@gmail.com"],
             isSecure: true
         ))
     }
@@ -192,14 +192,14 @@ final class StructuredTextCompletionPolicyTests: XCTestCase {
     func testPlainWordsAndProseRefuse() {
         XCTAssertNil(complete("looking forward to hear"))
         XCTAssertNil(complete("Version 2 is out. Next"))
-        XCTAssertNil(complete("email me, bogdan, at home"))
+        XCTAssertNil(complete("email me, andrei, at home"))
     }
 
     func testDiacriticTextDoesNotBreakTokenBoundaries() {
         // Romanian prose before the token; the token itself is plain ASCII.
         let result = complete(
-            "Trimite fișierul la bogdan@gm",
-            evidence: ["bogdan@gmail.com", "bogdan@gmail.com"]
+            "Trimite fișierul la andrei@gm",
+            evidence: ["andrei@gmail.com", "andrei@gmail.com"]
         )
         XCTAssertEqual(result?.text, "ail.com")
         // German prose with umlauts and ß before a host.

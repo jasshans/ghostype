@@ -66,8 +66,8 @@ final class TypingHistoryPhraseEngineTests: XCTestCase {
         let (engine, base, _) = makeEngine(phrase: nil)
 
         let result = try await engine.generateSuggestion(for: GhostypeTestFixtures.suggestionRequest(
-            precedingText: "write to bogdan@gm",
-            historyExamples: ["bogdan@gmail.com", "also bogdan@gmail.com"]
+            precedingText: "write to andrei@gm",
+            historyExamples: ["andrei@gmail.com", "also andrei@gmail.com"]
         ))
 
         XCTAssertEqual(result.text, "ail.com")
@@ -79,7 +79,7 @@ final class TypingHistoryPhraseEngineTests: XCTestCase {
         let (engine, base, _) = makeEngine(phrase: nil)
 
         let result = try await engine.generateSuggestion(for: GhostypeTestFixtures.suggestionRequest(
-            precedingText: "write to bogdan@gm"
+            precedingText: "write to andrei@gm"
         ))
 
         XCTAssertEqual(result.text, " model")

@@ -62,9 +62,6 @@ enum BaseCompletionPromptRenderer {
         if let section = surfaceSection(surfaceContext, compact: usesCompactSurfaceContext) {
             sections.append(section)
         }
-        if let persona = Self.personaLine(userName, prefix: prefixText) {
-            sections.append(Self.contextSection("persona", persona, priority: 60, maxChars: 200))
-        }
         if let style = Self.styleLine(customRules) {
             sections.append(Self.contextSection("style", style, priority: 55, maxChars: 300))
         }
@@ -124,6 +121,12 @@ enum BaseCompletionPromptRenderer {
                 preservesWhitespace: true
             ))
         }
+        // Last before the draft and paid for by it, because it comes and goes with a closing: the
+        // runtime re-reads everything after the first changed byte, and a line that moved the screen
+        // text or its cut made it read the whole prompt again, twice.
+        if let persona = Self.personaLine(userName, prefix: prefixText) {
+            sections.append(Self.contextSection("persona", persona, priority: 110, maxChars: 200))
+        }
         // The caret prefix: top priority so it is never starved, kept by its END (the text nearest
         // the caret), and rendered last with no label so the model continues from where the user
         // stopped. `applicationName` is intentionally not stated; app/window metadata biases a base
@@ -171,9 +174,10 @@ enum BaseCompletionPromptRenderer {
         let contextTokens = tokenBudget - max(1, tokenBudget * draftSharePercent / 100)
         // Room one section does not need goes to the others: first the screen's, then theirs.
         let screenTokens = cost(fit({ $0 == "screen" }, tokens: screenTokenShare(of: tokenBudget)))
-        let others = fit({ $0 != "screen" && $0 != "prefix" }, tokens: contextTokens - screenTokens)
+        let isDraft: (String) -> Bool = { $0 == "prefix" || $0 == "persona" }
+        let others = fit({ $0 != "screen" && !isDraft($0) }, tokens: contextTokens - screenTokens)
         let screen = fit({ $0 == "screen" }, tokens: contextTokens - cost(others))
-        let draft = fit({ $0 == "prefix" }, tokens: tokenBudget - cost(others) - cost(screen))
+        let draft = fit(isDraft, tokens: tokenBudget - cost(others) - cost(screen))
         let kept = Dictionary(uniqueKeysWithValues: (others + screen + draft).map { ($0.name, $0) })
         return sections.compactMap { kept[$0.name] }
     }
@@ -281,7 +285,9 @@ enum BaseCompletionPromptRenderer {
         )
     }
 
-    /// "Written by <name>." when the caret follows a valediction (see `SignOffCue`), nil otherwise.
+    /// "The writer's name is <name>." when the caret follows a valediction (see `SignOffCue`), nil
+    /// otherwise. Worded as a fact because "Written by" lost to names on screen: Gemma E2B signed 12 of
+    /// 18 test mails with the writer's name that way and all 18 this way (2026-12-23).
     ///
     /// The name is deliberately absent from every other prompt. A base model given a name in its
     /// preface reaches for it whenever the caret text is thin, and the live logs (2026-09-10,
@@ -290,7 +296,7 @@ enum BaseCompletionPromptRenderer {
     /// is the one token wanted, and the closing line anchors the model so nothing else leaks.
     private static func personaLine(_ userName: String?, prefix: String) -> String? {
         guard let name = Self.nonEmpty(userName), SignOffCue.precedesSignature(prefix) else { return nil }
-        return "Written by \(name)."
+        return "The writer's name is \(name)."
     }
 
     /// "Writing style: <rules>." or nil. Rendered as its own line rather than jammed into an
