@@ -20,6 +20,12 @@ struct PromptSection: Equatable, Sendable {
     enum Truncation: Equatable, Sendable {
         case preserveStart
         case preserveEnd
+        /// A heading followed by entries, one per line. Entries are kept whole from the start, so a
+        /// cut never ends inside a quote; a heading with no entry left is dropped.
+        case wholeLines
+        /// Reading-order text whose last lines matter most (the newest messages): whole lines are
+        /// dropped from the start. `label` stays in front of what is left.
+        case lastLines(label: String)
     }
 
     let name: String
@@ -79,9 +85,8 @@ enum PromptSectionBudget {
     /// the content itself; the per-section token cap is converted to a character cap, so the
     /// character-based `truncate` is reused as is.
     ///
-    /// Cuts are stepped, because the runtime re-reads everything after the first changed byte of the
-    /// prompt: the caret prefix grows with every key, and a cut that followed it exactly would move
-    /// with every key too.
+    /// The caret prefix is cut in steps, because the runtime re-reads everything after the first
+    /// changed byte: a cut that followed each key exactly would move the whole kept text every time.
     static func allocate(
         _ sections: [PromptSection],
         totalTokens: Int,
@@ -96,8 +101,6 @@ enum PromptSectionBudget {
         }
 
         var kept: [Int: PromptSection] = [:]
-        // What rounding the caret prefix up to a whole step would add; only cut sections pay it.
-        var cutReserve = 0
         for (index, original) in fillOrder {
             guard remainingTokens > 0 else { break }
             let section = original.truncation == .preserveEnd
@@ -106,7 +109,7 @@ enum PromptSectionBudget {
             let fullCap = min(section.maxChars, section.content.count)
             let isCut = estimate(truncate(section.content, toChars: fullCap, mode: section.truncation)) > remainingTokens
             let cap = isCut
-                ? characterCap(for: section, atMost: fullCap, tokens: remainingTokens - cutReserve, estimate: estimate)
+                ? characterCap(for: section, atMost: fullCap, tokens: remainingTokens, estimate: estimate)
                 : fullCap
             if cap < section.minChars {
                 continue
@@ -118,15 +121,7 @@ enum PromptSectionBudget {
             var copy = section
             copy.content = truncated
             kept[index] = copy
-            let usedTokens = estimate(truncated)
-            remainingTokens -= usedTokens
-            if section.truncation == .preserveEnd {
-                cutReserve = (cutStepTokens - usedTokens % cutStepTokens) % cutStepTokens
-            } else if isCut {
-                // A section was cut to the budget, so the rest is the reserve. Handing it to later
-                // sections would make them come and go as the prefix grows.
-                break
-            }
+            remainingTokens -= estimate(truncated)
         }
 
         return sections.indices.compactMap { kept[$0] }
@@ -145,9 +140,6 @@ enum PromptSectionBudget {
         }
         return 0
     }
-
-    /// Same step as `PromptTokenWindow.trim`, the runtime's own last-resort cut.
-    private static let cutStepTokens = 128
 
     /// Shortens text that is kept by its end in whole steps, so its start stays put while text is
     /// appended. Half the budget in characters leaves room even where every character is a token.
@@ -177,6 +169,18 @@ enum PromptSectionBudget {
             return String(text.prefix(chars))
         case .preserveEnd:
             return String(text.suffix(chars))
+        case .wholeLines:
+            // One character more, so an entry that ends exactly at the limit counts as whole.
+            let fits = text.prefix(chars + 1)
+            guard let end = fits.lastIndex(of: "\n"), fits[..<end].contains("\n") else { return "" }
+            return String(fits[..<end])
+        case .lastLines(let label):
+            let room = chars - label.count
+            guard room > 0 else { return "" }
+            // One character more, so a line that starts exactly at the limit counts as whole.
+            let kept = text.dropFirst(label.count).suffix(room + 1)
+            let whole = kept.firstIndex(of: "\n").map { kept[kept.index(after: $0)...] } ?? kept.suffix(room)
+            return whole.isEmpty ? "" : label + whole
         }
     }
 }

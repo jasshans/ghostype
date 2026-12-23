@@ -78,6 +78,24 @@ final class VisualContextExcerptSelectorTests: XCTestCase {
         )
     }
 
+    /// The Speed pane's limits reach the selection, so the newest line survives a long conversation.
+    @MainActor
+    func test_promptLimitsKeepTheNewestLine() {
+        var limits = SuggestionConfiguration.standard
+        limits.maxScreenCharacters = 3000
+        limits.llamaPromptTokenBudget = 1100
+        let visual = VisualContextConfiguration.forEngine(.llamaOpenSource, limits: limits)
+        let lines = (1...200).map { OCRTextHygiene.OCRLine(text: "Message number \($0) in this chat", confidence: 1) }
+        let excerpt = VisualContextExcerptSelector.select(
+            lines: lines, fieldText: "", focusBounds: nil,
+            maxCharacters: visual.maxSummaryCharacters, maxTokens: visual.maxSummaryTokens
+        )
+        XCTAssertTrue(excerpt.hasSuffix("Message number 200 in this chat"))
+        let section = BaseCompletionPromptRenderer.screenLabel + excerpt
+        XCTAssertLessThanOrEqual(TokenCountEstimator.estimate(section), BaseCompletionPromptRenderer.screenTokenShare(of: 1100))
+        XCTAssertLessThanOrEqual(section.count, 3000)
+    }
+
     func test_nonPositiveBudgetReturnsEmpty() {
         let lines = [OCRTextHygiene.OCRLine(text: "Project agenda", confidence: 1)]
         XCTAssertEqual(select(lines, budget: -1), "")

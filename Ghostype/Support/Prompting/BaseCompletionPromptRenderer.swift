@@ -18,6 +18,20 @@ enum BaseCompletionPromptRenderer {
     /// by `SuggestionRequestFactory`, so this mainly caps how much optional context rides along.
     static let defaultContextBudget = 6400
 
+    static let screenLabel = "Nearby on screen: "
+
+    /// Fixed shares of the token budget, in percent. The draft and the screen text are each sure of
+    /// their part; the rest goes to the surface line, notes, past writing and the smaller sections.
+    /// Shares that ignore the draft's length keep every section the same size while the user types,
+    /// so the runtime re-reads none of them.
+    private static let draftSharePercent = 30
+    private static let screenSharePercent = 35
+
+    /// The screen text that always fits, whatever else the prompt carries.
+    static func screenTokenShare(of tokenBudget: Int) -> Int {
+        tokenBudget * screenSharePercent / 100
+    }
+
     static func prompt(
         prefixText: String,
         applicationName: String,
@@ -74,8 +88,9 @@ enum BaseCompletionPromptRenderer {
             sections.append(Self.contextSection("clipboard", "On the clipboard: \(clip)", priority: 35, maxChars: 400))
         }
         if let screen = Self.nonEmpty(visualContextSummary) {
-            sections.append(Self.contextSection(
-                "screen", "Nearby on screen: \(screen)", priority: screenPriority, maxChars: maxScreenCharacters
+            sections.append(PromptSection(
+                name: "screen", content: screenLabel + screen, priority: screenPriority, minChars: 0,
+                maxChars: maxScreenCharacters, truncation: .lastLines(label: screenLabel)
             ))
         }
         if let history = Self.historySection(historyExamples) {
@@ -136,7 +151,22 @@ enum BaseCompletionPromptRenderer {
         guard let tokenBudget else {
             return PromptSectionBudget.allocate(sections, totalChars: contextBudget)
         }
-        return PromptSectionBudget.allocate(sections, totalTokens: tokenBudget, estimate: TokenCountEstimator.estimate)
+        func fit(_ names: (String) -> Bool, tokens: Int) -> [PromptSection] {
+            PromptSectionBudget.allocate(
+                sections.filter { names($0.name) }, totalTokens: tokens, estimate: TokenCountEstimator.estimate
+            )
+        }
+        func cost(_ sections: [PromptSection]) -> Int {
+            sections.reduce(0) { $0 + TokenCountEstimator.estimate($1.content) }
+        }
+        let contextTokens = tokenBudget - max(1, tokenBudget * draftSharePercent / 100)
+        // Room one section does not need goes to the others: first the screen's, then theirs.
+        let screenTokens = cost(fit({ $0 == "screen" }, tokens: screenTokenShare(of: tokenBudget)))
+        let others = fit({ $0 != "screen" && $0 != "prefix" }, tokens: contextTokens - screenTokens)
+        let screen = fit({ $0 == "screen" }, tokens: contextTokens - cost(others))
+        let draft = fit({ $0 == "prefix" }, tokens: tokenBudget - cost(others) - cost(screen))
+        let kept = Dictionary(uniqueKeysWithValues: (others + screen + draft).map { ($0.name, $0) })
+        return sections.compactMap { kept[$0.name] }
     }
 
     /// Surface metadata is one optional section; its representation does not affect budgeting.
@@ -164,16 +194,16 @@ enum BaseCompletionPromptRenderer {
     /// clipboard or the screen excerpt, so placing them last keeps the larger sections reusable
     /// from the KV cache.
     ///
-    /// All or nothing, like the "following" section: a budget-trimmed history section could end
-    /// on an unclosed quote, and the model would then read the live caret text as part of that
-    /// quote. Examples are dropped whole until the section fits its cap.
+    /// Examples are dropped whole until the section fits: one cut mid-way would leave a quote open,
+    /// and the model would then read the live caret text as part of that quote.
     private static func historySection(_ examples: [String]) -> PromptSection? {
         let heading = "Earlier writing by the same author:"
         var content = heading
         for example in examples {
             let trimmed = example.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { continue }
-            let line = "\n“\(trimmed)”"
+            // One line per example: `wholeLines` drops them by line.
+            let line = "\n“\(trimmed.split(whereSeparator: \.isNewline).joined(separator: " "))”"
             guard content.count + line.count <= historyMaxCharacters else { continue }
             content += line
         }
@@ -182,9 +212,9 @@ enum BaseCompletionPromptRenderer {
             name: "history",
             content: content,
             priority: 38,
-            minChars: content.count,
+            minChars: 0,
             maxChars: content.count,
-            truncation: .preserveStart
+            truncation: .wholeLines
         )
     }
 
