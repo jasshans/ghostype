@@ -42,7 +42,7 @@ final class OpenAICompatibleSuggestionEngine: SuggestionGenerating {
             if let onPartial {
                 partialHandler = { @MainActor cumulativeRaw in
                     let normalized = SuggestionTextNormalizer.normalizeDetailed(cumulativeRaw, for: request).text
-                    guard !normalized.isEmpty else { return }
+                    guard !normalized.isEmpty, !CompletionContentPolicy.mayRestartSentence(normalized, for: request) else { return }
                     onPartial(SuggestionResult(
                         generation: request.generation,
                         rawText: cumulativeRaw,

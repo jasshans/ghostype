@@ -158,7 +158,7 @@ final class LlamaSuggestionEngine {
                         // that harmless.
                         Task { @MainActor in
                             let normalized = SuggestionTextNormalizer.normalizeDetailed(raw, for: request).text
-                            guard !normalized.isEmpty else {
+                            guard !normalized.isEmpty, !CompletionContentPolicy.mayRestartSentence(normalized, for: request) else {
                                 return
                             }
                             onPartial(SuggestionResult(

@@ -83,6 +83,52 @@ final class CompletionContentPolicyTests: XCTestCase {
         )
     }
 
+    /// Live 2026-12-23: with 4-7-word suggestions the copy of a ten-word sentence never reached the four words
+    /// before the caret, so accepting word after word wrote the same sentence forever.
+    func testASentenceTheTextAlreadyHoldsIsNotStartedAgain() {
+        let policy = CompletionContentPolicy.self
+        let sentence = "I want you to fix the prediction it's not good."
+        let draft = "Let's see if the prediction makes sense: \(sentence)"
+        XCTAssertEqual(policy.rejection(for: " I want you to fix the", precedingText: draft), .copiesPrecedingText)
+        XCTAssertEqual(policy.rejection(for: "I want you to fix the", precedingText: draft + "\n"), .copiesPrecedingText)
+        // Halfway through the copy, at a word boundary and inside a word.
+        XCTAssertEqual(policy.rejection(for: "to fix the prediction", precedingText: draft + " I want you "), .copiesPrecedingText)
+        XCTAssertEqual(policy.rejection(for: "ou to fix the", precedingText: draft + " I want y"), .copiesPrecedingText)
+        // Across the end of the copied sentence into the next copy.
+        XCTAssertEqual(
+            policy.rejection(for: " it's not good. I want you", precedingText: draft + " I want you to fix the prediction"),
+            .copiesPrecedingText
+        )
+        // From further back, at the start of the new sentence or after its first word.
+        XCTAssertEqual(
+            policy.rejection(for: " see if the prediction", precedingText: draft + " It is slow too. Let's"), .copiesPrecedingText
+        )
+        XCTAssertEqual(
+            policy.rejection(for: " Let's see if the prediction", precedingText: draft + " It is slow too."), .copiesPrecedingText
+        )
+    }
+
+    func testSentencesThatOnlyResembleAnEarlierOneAreKept() {
+        let policy = CompletionContentPolicy.self
+        XCTAssertNil(
+            policy.rejection(for: "and tell me when the update", precedingText: "Merge PR 5 and tell me when the update is ready. Merge PR 6 "),
+            "the user already wrote something else, so the rest is a pattern and not a copy"
+        )
+        XCTAssertNil(policy.rejection(for: " I want you to stop", precedingText: "I want you to fix it."), "a new ending")
+        XCTAssertNil(
+            policy.rejection(for: "if you have any questions", precedingText: "Let me know if you have any questions. See the plan below. Let me know "),
+            "typed words that open an older sentence show the user wants it again"
+        )
+        XCTAssertNil(
+            policy.rejection(
+                for: "The main thing is the timeline.",
+                precedingText: "Thanks for the draft. The main thing is the timeline. We ship in May.\nThanks for the draft. "
+            ),
+            "the text is already being written out a second time"
+        )
+        XCTAssertNil(policy.rejection(for: "Thanks for the", precedingText: "Thanks for the draft. "), "three words are ordinary phrasing")
+    }
+
     /// The refusal phrases matched inside longer words and inside "I can't help but…".
     func testRefusalPhrasesMatchWholePhrasesOnly() {
         for prose in [" as an airline pilot for ten years", "works as an aid worker", "I can't help but smile", "I cannot help it"] {
