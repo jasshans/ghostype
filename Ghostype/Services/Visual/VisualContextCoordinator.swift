@@ -12,6 +12,11 @@ final class VisualContextCoordinator {
     var onStateChange: ((VisualContextStatus, String?) -> Void)?
     var onInjectedContextReady: ((FocusedInputIdentity) -> Void)?
     var refreshContextProvider: (() -> FocusedInputSnapshot?)?
+    /// The writer left this field or conversation: its last screen text and the last thing typed there.
+    var onConversationLeft: ((_ field: FocusedInputSnapshot, _ screen: String, _ written: String) -> Void)?
+    /// The active field as last seen, and the last draft long enough to say something (sending empties it).
+    private var activeField: FocusedInputSnapshot?
+    private var lastWritten = ""
 
     private let screenshotContextGenerator: any ScreenshotContextGenerating
     private let screenRecordingPermissionProvider: @MainActor () -> Bool
@@ -110,6 +115,7 @@ final class VisualContextCoordinator {
         switch decision {
         case .ignore:
             resumeFrequentRefresh(ifDraftMovedOnTo: snapshotContext.precedingText)
+            if activeAugmentationSession != nil { noteActiveField(snapshotContext) }
             return
         case .recoverPermissionThenStart:
             cancel(resetState: true)
@@ -168,6 +174,7 @@ final class VisualContextCoordinator {
 
         activeAugmentationSession = session
         activeSessionIdentity = snapshotContext.sessionIdentity
+        noteActiveField(snapshotContext)
         latestExcerpt = nil
         status = initialStatus
         publishState()
@@ -328,6 +335,7 @@ final class VisualContextCoordinator {
     /// 1. Fully returning the service to `.idle`
     /// 2. Silently tearing down a prior session because a replacement session is about to start
     func cancel(resetState: Bool) {
+        leaveConversation()
         expiryTask?.cancel()
         expiryTask = nil
         excerptCapturedAt = nil
@@ -342,12 +350,24 @@ final class VisualContextCoordinator {
         visualContextTask?.cancel()
         visualContextTask = nil
         activeAugmentationSession = nil
+        activeField = nil
         latestExcerpt = nil
 
         if resetState {
             status = .idle
             publishState()
         }
+    }
+
+    private func noteActiveField(_ field: FocusedInputSnapshot) {
+        activeField = field
+        let written = String(field.precedingText.suffix(400))
+        if written.count >= 12 { lastWritten = written }
+    }
+
+    private func leaveConversation() {
+        if let activeField, let latestExcerpt { onConversationLeft?(activeField, latestExcerpt, lastWritten) }
+        lastWritten = ""
     }
 
     /// Returns the ready visual-context excerpt for the provided focused input, if the current
@@ -428,6 +448,12 @@ final class VisualContextCoordinator {
             adopted = excerpt
         }
         let changed = current?.text != adopted.text
+        // Some apps switch chats without changing the field, title or address; then only the text tells.
+        if let current, changed, !RecentWindowMemory.isShown(current.text, on: adopted.text) {
+            // A draft still in the field belongs to the chat now on screen.
+            if activeField?.precedingText.hasSuffix(lastWritten) == true { lastWritten = "" }
+            leaveConversation()
+        }
         adoptsNextCapture = false
         activeAugmentationSession?.status = .ready
         activeAugmentationSession?.excerpt = adopted

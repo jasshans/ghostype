@@ -4,6 +4,10 @@ import XCTest
 /// What may be remembered of the window the user left, and where it may be used.
 @MainActor
 final class RecentWindowMemoryTests: XCTestCase {
+    private func field(_ processIdentifier: Int32) -> FocusedInputSessionIdentity {
+        .init(processIdentifier: processIdentifier, bundleIdentifier: "x", focusChangeSequence: 1, focusedURLString: nil, windowTitle: nil)
+    }
+
     private let mail = RecentWindowMemory.App(processIdentifier: 901, bundleIdentifier: "com.apple.mail", name: "Mail")
     private let slack = RecentWindowMemory.App(processIdentifier: 902, bundleIdentifier: "com.slack", name: "Slack")
 
@@ -11,11 +15,52 @@ final class RecentWindowMemoryTests: XCTestCase {
         let memory = RecentWindowMemory(reader: FakeReader(window: window())) { _, _ in true }
         memory.activated(mail)
         memory.activated(slack)
-        await waitUntil { memory.text(typingIn: 902) != nil }
-        XCTAssertEqual(memory.text(typingIn: 902), RecentWindowText(
+        await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
+        XCTAssertEqual(memory.text(typingIn: field(902), screen: nil), RecentWindowText(
             heading: "Seen just before in Mail:", body: "The offsite moves to Thursday morning.", keepsEnd: false
         ))
-        XCTAssertNil(memory.text(typingIn: 901), "the window being typed in is already on screen")
+        XCTAssertNil(memory.text(typingIn: field(901), screen: "The offsite moves to Thursday morning."), "the window being typed in is already on screen")
+    }
+
+    /// Two chats in one app: the old one can no longer be read once the new one shows.
+    func test_carriesTheLastChatIntoTheNextOneInTheSameApp() throws {
+        let memory = RecentWindowMemory(reader: FakeReader(window: window())) { _, _ in true }
+        let chat = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "", windowTitle: "Ana")
+        memory.left(chat, screen: "Ne vedem vineri la ora sase\nOK", written: "Aduc eu tortul de la cofetarie")
+        let next = FocusedInputSessionIdentity(
+            processIdentifier: chat.processIdentifier, bundleIdentifier: chat.bundleIdentifier, focusChangeSequence: 9,
+            focusedURLString: nil, windowTitle: "Mihai")
+        XCTAssertNil(memory.text(typingIn: next, screen: nil), "nothing yet tells the two chats apart")
+        let text = try XCTUnwrap(memory.text(typingIn: next, screen: "Ce faci in weekend, iesim undeva?"))
+        XCTAssertEqual(text.body, "Ne vedem vineri la ora sase\nAduc eu tortul de la cofetarie")
+
+        // Back in the first chat its text is on screen, and stays out even as the chat scrolls.
+        let back = FocusedInputSessionIdentity(
+            processIdentifier: chat.processIdentifier, bundleIdentifier: chat.bundleIdentifier, focusChangeSequence: 10,
+            focusedURLString: nil, windowTitle: "Ana")
+        XCTAssertNil(memory.text(typingIn: back, screen: "Ne vedem vineri la ora sase\nAltceva"))
+        XCTAssertNil(memory.text(typingIn: back, screen: "Altceva"))
+    }
+
+    func test_neverCarriesProtectedFields() {
+        let memory = RecentWindowMemory(reader: FakeReader(window: window())) { _, urls in !urls.contains("https://blocked.example/a") }
+        func chat(bundle: String = "com.slack", secure: Bool = false, terminal: Bool = false, url: String? = nil, title: String = "Chat")
+            -> FocusedInputSnapshot {
+            GhostypeTestFixtures.focusedInputSnapshot(
+                bundleIdentifier: bundle, processIdentifier: 99_999, precedingText: "", isSecure: secure, isIntegratedTerminal: terminal,
+                focusedURLString: url, windowTitle: title)
+        }
+        let blocked = [
+            chat(secure: true), chat(terminal: true), chat(bundle: "com.apple.Terminal"), chat(bundle: "com.1password.1password"),
+            chat(url: "https://blocked.example/a"), chat(bundle: "com.google.Chrome"),
+            chat(bundle: "com.google.Chrome", url: "https://fine.example", title: "Bank - Google Chrome (Incognito)")
+        ]
+        for field in blocked {
+            memory.left(field, screen: "The offsite moves to Thursday morning.", written: "")
+            XCTAssertNil(memory.text(typingIn: self.field(902), screen: nil), "\(field.bundleIdentifier) \(field.windowTitle ?? "")")
+        }
+        memory.left(chat(), screen: "The offsite moves to Thursday morning.", written: "")
+        XCTAssertNotNil(memory.text(typingIn: field(902), screen: nil))
     }
 
     func test_chatKeepsItsNewestLines() async throws {
@@ -23,8 +68,8 @@ final class RecentWindowMemoryTests: XCTestCase {
         let memory = RecentWindowMemory(reader: FakeReader(window: window(lines: lines, endsAtField: true))) { _, _ in true }
         memory.activated(mail)
         memory.activated(slack)
-        await waitUntil { memory.text(typingIn: 902) != nil }
-        let text = try XCTUnwrap(memory.text(typingIn: 902))
+        await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
+        let text = try XCTUnwrap(memory.text(typingIn: field(902), screen: nil))
         XCTAssertTrue(text.body.hasSuffix("This is message number 100"))
         XCTAssertLessThanOrEqual(text.heading.count + 1 + text.body.count, RecentWindowMemory.maximumCharacters)
 
@@ -45,9 +90,9 @@ final class RecentWindowMemoryTests: XCTestCase {
         let memory = RecentWindowMemory(reader: FakeReader(window: window()), now: { now }, isAllowed: { _, _ in true })
         memory.activated(mail)
         memory.activated(slack)
-        await waitUntil { memory.text(typingIn: 902) != nil }
+        await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
         now += .seconds(601)
-        XCTAssertNil(memory.text(typingIn: 902))
+        XCTAssertNil(memory.text(typingIn: field(902), screen: nil))
     }
 
     func test_neverRemembersProtectedWindows() async {
@@ -73,7 +118,7 @@ final class RecentWindowMemoryTests: XCTestCase {
             memory.activated(testCase.app)
             memory.activated(slack)
             for _ in 0..<20 { await Task.yield() }
-            XCTAssertNil(memory.text(typingIn: 902), testCase.name)
+            XCTAssertNil(memory.text(typingIn: field(902), screen: nil), testCase.name)
         }
     }
 

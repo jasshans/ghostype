@@ -314,6 +314,9 @@ final class GhostypeAppEnvironment {
             suggestionSettings: suggestionSettings, permissionManager: permissionManager,
             lowPowerModeMonitor: lowPowerModeMonitor, isTestHost: isTestHost
         )
+        visualContextCoordinator.onConversationLeft = { [weak recentWindowMemory] field, screen, written in
+            recentWindowMemory?.left(field, screen: screen, written: written)
+        }
 
         let interactionState = SuggestionInteractionState()
         let workController = SuggestionWorkController()

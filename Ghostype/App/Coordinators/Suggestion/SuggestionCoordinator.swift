@@ -317,10 +317,10 @@ final class SuggestionCoordinator: ObservableObject {
         }
     }
 
-    /// The window left before this field. Not pinned: it only changes with an app switch, and it must
+    /// The window left before this field. Not pinned: it only changes with a switch, and it must
     /// go when its time is up.
     func recentWindow(for context: FocusedInputContext) -> RecentWindowText? {
-        recentWindowProvider?.text(typingIn: context.processIdentifier)
+        recentWindowProvider?.text(typingIn: context.sessionIdentity, screen: visualContextCoordinator.excerpt(for: context))
     }
 
     /// Learned vocabulary for this request, for every request built from it. Like the history
