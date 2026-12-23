@@ -59,6 +59,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     /// Snapshots of recently left prompts ("Remember recent fields" in Speed). Guarded by
     /// `autocompleteLock`; emptied on model unload because a snapshot only fits its own model.
     private var parkedPrompts = ParkedPromptStore()
+    /// Set when the user left a field whose prompt is still the live sequence. Guarded by `autocompleteLock`.
+    private var parksBeforeReuse = false
     /// Injectable so tests can turn parking on without touching the user's defaults.
     var isParkingEnabled: @Sendable () -> Bool = { SpeedSettings.isRememberRecentFieldsEnabled(.standard) }
 
@@ -598,10 +600,9 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
 
     /// Drops the reusable autocomplete sequence while keeping the loaded model alive.
     ///
-    /// With "Remember recent fields" on, the sequence is kept instead: reuse is decided from the
-    /// token prefix alone, so the next field's prompt reuses whatever it shares and, when it
-    /// shares nothing, `obtainAutocompleteSequence` parks the old prompt. That moves the snapshot
-    /// copy off this call, which the manager makes on the main actor at every field switch.
+    /// With "Remember recent fields" on, the sequence is kept instead, and `obtainAutocompleteSequence`
+    /// parks it before the next field's prompt takes its place. That moves the snapshot copy off this
+    /// call, which the manager makes on the main actor at every field switch.
     func resetPromptCache() {
         autocompleteLock.lock()
         defer { autocompleteLock.unlock() }
@@ -613,6 +614,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
                !engine.trimKV(autocompleteSequenceID, Int32(autocompletePromptTokens.count)) {
                 discardAutocompleteSequence()
             }
+            parksBeforeReuse = true
         } else {
             parkedPrompts.removeAll()
             discardAutocompleteSequence()
@@ -717,6 +719,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         // A parked field that shares more of this prompt than the live sequence becomes the live
         // sequence; the ordinary reuse path below then decodes only what differs.
         resumeParkedSequenceIfBetter(preparation: preparation, options: options)
+        let isFirstPromptOfField = parksBeforeReuse
+        parksBeforeReuse = false
         lastSkippedPromptDecode = false
         if autocompleteSequenceID >= 0,
            adoptSamplingIfNeeded(fingerprint, options: options) {
@@ -735,6 +739,12 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
                 )
 
                 if reusableTokenCount > 0 {
+                    // Nearly every prompt starts with the same few words, so the next field's prompt
+                    // "reuses" them and would cut the rest of the old one away.
+                    if isFirstPromptOfField,
+                       autocompletePromptTokens.count - reusableTokenCount >= ParkedPromptStore.minimumUsefulPrefixTokens {
+                        parkLiveSequenceIfEnabled()
+                    }
                     if engine.trimKV(autocompleteSequenceID, Int32(reusableTokenCount)) {
                         logCacheRestoration(sequenceID: autocompleteSequenceID)
                         let remaining = Array(promptTokens[reusableTokenCount...])

@@ -23,6 +23,50 @@ final class VisualContextCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.latestExcerpt, generator.text)
     }
 
+    /// Leaving a chat hands over its screen text and the last message, although sending emptied the field.
+    func test_reportsTheConversationTheWriterLeft() async throws {
+        let generator = StubVisualContextGenerator()
+        generator.text = "Ana asks when we meet on Friday"
+        let coordinator = makeCoordinator(generator)
+        func chat(_ title: String, _ draft: String, _ focus: UInt64) -> FocusedInputSnapshot {
+            GhostypeTestFixtures.focusedInputSnapshot(precedingText: draft, focusChangeSequence: focus, windowTitle: title)
+        }
+        var live = chat("Ana", "", 1)
+        coordinator.refreshContextProvider = { live }
+        var left: [[String?]] = []
+        coordinator.onConversationLeft = { left.append([$0.windowTitle, $1, $2]) }
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { coordinator.status == .ready }
+        for draft in ["We meet at six on Friday", ""] {
+            live = chat("Ana", draft, 1)
+            coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        }
+        XCTAssertEqual(left, [])
+        live = chat("Mihai", "", 2)
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        XCTAssertEqual(left, [["Ana", "Ana asks when we meet on Friday", "We meet at six on Friday"]])
+    }
+
+    /// Some apps switch chats inside one field. A draft still there is the new chat's, not the old one's.
+    func test_reportsAConversationThatOnlyTheScreenShowsWasLeft() async throws {
+        let generator = StubVisualContextGenerator()
+        generator.text = "Ana asks when we meet on Friday"
+        let coordinator = makeCoordinator(generator)
+        var live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "")
+        coordinator.refreshContextProvider = { live }
+        var left: [[String]] = []
+        coordinator.onConversationLeft = { left.append([$1, $2]) }
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        defer { coordinator.cancel(resetState: true) }
+        try await waitUntil { coordinator.status == .ready }
+        live = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Hello Mihai, how are you")
+        coordinator.startSessionIfNeeded(for: live, configuration: .local)
+        generator.text = "Mihai wants to know your plans"
+        try await waitUntil { !left.isEmpty }
+        XCTAssertEqual(left, [["Ana asks when we meet on Friday", ""]])
+    }
+
     /// New text elsewhere in the window (a reply streaming in) must not reset the prompt under the
     /// user's fingers: it re-reads up to the whole prompt, 1-2 s. It is taken up at the next pause.
     func test_newScreenTextWaitsForAPauseInTyping() async throws {

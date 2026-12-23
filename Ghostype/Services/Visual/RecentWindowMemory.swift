@@ -2,9 +2,9 @@ import AppKit
 import Foundation
 
 /// File overview:
-/// Remembers the text of the app window the user just left, for the first words typed in the next
-/// one: reading an email, then answering about it in Slack. Kept in memory only, one window at a
-/// time, for ten minutes.
+/// Remembers the text of the window or chat the user just left, for the first words typed in the next
+/// one: reading an email, then answering about it in Slack, or moving on to another chat there. Kept
+/// in memory only, one window at a time, for ten minutes.
 ///
 /// Never remembered: password managers and their sites, private browser windows, terminals and code
 /// editors (their built-in terminals print secrets too), Ghostype itself, and any app or site where
@@ -18,8 +18,8 @@ nonisolated struct RecentWindowText: Equatable, Sendable {
 
 @MainActor
 protocol RecentWindowProviding: AnyObject {
-    /// The remembered window, or nil when there is none or it is the app being typed in.
-    func text(typingIn processIdentifier: Int32) -> RecentWindowText?
+    /// The remembered window, or nil when there is none or `screen` still shows it.
+    func text(typingIn field: FocusedInputSessionIdentity, screen: String?) -> RecentWindowText?
 }
 
 @MainActor
@@ -47,7 +47,9 @@ final class RecentWindowMemory: RecentWindowProviding {
     /// Keeps counting while the Mac sleeps, unlike a plain task sleep on older systems.
     private let now: () -> ContinuousClock.Instant
     private var current: App?
-    private var remembered: Remembered?
+    private var remembered: Remembered? { didSet { shownVerdict = nil } }
+    /// Decided once per field: the text must not come and go in the prompt while the screen changes.
+    private var shownVerdict: (field: FocusedInputSessionIdentity, isShown: Bool)?
     private var readTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var observer: NSObjectProtocol?
@@ -86,10 +88,42 @@ final class RecentWindowMemory: RecentWindowProviding {
         }
     }
 
-    func text(typingIn processIdentifier: Int32) -> RecentWindowText? {
-        guard let remembered, now() < remembered.expires, remembered.app.processIdentifier != processIdentifier,
+    /// The user moved on to another chat, perhaps in the same app, where the old one can no longer be read.
+    func left(_ field: FocusedInputSnapshot, screen: String, written: String) {
+        let app = NSRunningApplication(processIdentifier: field.processIdentifier).map(Self.app) ?? App(
+            processIdentifier: field.processIdentifier, bundleIdentifier: field.bundleIdentifier, name: field.applicationName,
+            isBrowser: BrowserAppDetector.isBrowser(bundleIdentifier: field.bundleIdentifier)
+        )
+        let urls = field.focusedURLString.map { [$0] } ?? []
+        var lines = screen.components(separatedBy: .newlines)
+        if !written.isEmpty, !Self.isShown(written, on: screen) { lines += written.components(separatedBy: .newlines) }
+        let window = AppWindowText(
+            title: field.windowTitle, urls: urls, lines: lines.map { .init(text: $0, confidence: 1) }, frame: .zero, endsAtField: true
+        )
+        // Without its address a web page cannot be held against the sites that are off.
+        guard !field.isSecure, !field.isIntegratedTerminal, !(app.isBrowser && urls.isEmpty),
+              mayRead(app, urls: urls), !PrivateWindowDetector.isPrivate(window, app: app),
+              let text = Self.text(from: window, app: app) else { return }
+        remember(Remembered(app: app, urls: urls, text: text, expires: now() + Self.lifetime))
+    }
+
+    func text(typingIn field: FocusedInputSessionIdentity, screen: String?) -> RecentWindowText? {
+        guard let remembered, now() < remembered.expires,
               isAllowed(remembered.app.bundleIdentifier, remembered.urls) else { return nil }
-        return remembered.text
+        guard remembered.app.processIdentifier == field.processIdentifier else { return remembered.text }
+        if shownVerdict?.field != field {
+            // The same app may still show this very chat, and only the screen text can tell.
+            guard let screen else { return nil }
+            shownVerdict = (field, Self.isShown(remembered.text.body, on: screen))
+        }
+        return shownVerdict?.isShown == false ? remembered.text : nil
+    }
+
+    /// Whether at least half of the sentences of `text` are also in `screen`.
+    static func isShown(_ text: String, on screen: String) -> Bool {
+        let screen = screen.lowercased()
+        let sentences = text.lowercased().components(separatedBy: .newlines).filter { $0.split(separator: " ").count >= 4 }
+        return sentences.filter(screen.contains).count * 2 >= sentences.count
     }
 
     private func mayRead(_ app: App, urls: [String]) -> Bool {

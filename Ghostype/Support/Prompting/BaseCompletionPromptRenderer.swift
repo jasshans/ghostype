@@ -76,14 +76,6 @@ enum BaseCompletionPromptRenderer {
             // the whole blob lands.
             sections.append(Self.contextSection("notes", "Notes the writer keeps in mind: \(notes)", priority: 40, maxChars: 1300))
         }
-        // Fixed for the field session, and the first to go when space is short.
-        sections += recentWindow.map { window in
-            [PromptSection(
-                name: "recent-window", content: window.heading + "\n" + window.body, priority: 33, minChars: 0,
-                maxChars: RecentWindowMemory.maximumCharacters,
-                truncation: window.keepsEnd ? .lastLines(label: window.heading + "\n") : .wholeLines
-            )]
-        } ?? []
         // Sections are ordered from least to most volatile so a change invalidates as little of the
         // cached prompt as possible: everything after the first changed byte is re-decoded. The
         // clipboard is pinned per field and the screen excerpt only changes on a material update
@@ -99,6 +91,15 @@ enum BaseCompletionPromptRenderer {
                 maxChars: maxScreenCharacters, truncation: .lastLines(label: screenLabel)
             ))
         }
+        // After the screen text: in a full prompt it is used more there (9 of 12 follow-ups in another chat,
+        // 7 before the screen text, 1 without it), and a change re-reads less.
+        sections += recentWindow.map { window in
+            [PromptSection(
+                name: "recent-window", content: window.heading + "\n" + window.body, priority: 39, minChars: 0,
+                maxChars: RecentWindowMemory.maximumCharacters,
+                truncation: window.keepsEnd ? .lastLines(label: window.heading + "\n") : .wholeLines
+            )]
+        } ?? []
         if let history = Self.historySection(historyExamples) {
             sections.append(history)
         }

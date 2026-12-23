@@ -118,6 +118,7 @@ final class LlamaRuntimeCoreIntegrationTests: XCTestCase {
     func testHintlessEditReusesPromptAndMatchesFreshRequest() throws {
         let core = try makeCore()
         defer { core.shutdown() }
+        core.isParkingEnabled = { false }
         let original = "Hi Alex, thanks for sending the project update. I will review the schedule and send you my"
         for edited in [original + " feedback", String(original.dropLast(2)) + "our feedback"] {
             core.resetPromptCache()
@@ -177,6 +178,27 @@ final class LlamaRuntimeCoreIntegrationTests: XCTestCase {
         let fresh = try core.generate(prompt: fieldA + " notes", options: options)
         XCTAssertEqual(core.lastReusedPromptTokens, 0)
         XCTAssertEqual(resumed.text, fresh.text, "A resumed snapshot changed the completion")
+    }
+
+    /// Real prompts all open with the same words. Reusing those must not cost the field that was left its reading.
+    func testFieldsWithTheSameOpeningWordsBothComeBackWarm() throws {
+        let core = try makeCore()
+        defer { core.shutdown() }
+        core.isParkingEnabled = { true }
+        let opening = "Format: chat message. "
+        let fieldA = opening + "Hi Alex, thanks for sending the project update yesterday afternoon. I went through the " +
+            "budget, the hiring plan and the revised launch timeline, and overall it looks solid. I will review the"
+        let fieldB = opening + "Grocery list for the weekend: eggs, oat milk, two lemons, basil, parmesan, sourdough bread, " +
+            "coffee beans, dark chocolate, a bag of oranges, washing powder, candles for the dinner table, and something for"
+        for field in [fieldA, fieldB] {
+            _ = try core.generate(prompt: field, options: options)
+            core.resetPromptCache()
+        }
+        for field in [fieldA, fieldB] {
+            _ = try core.generate(prompt: field + " my", options: options)
+            XCTAssertGreaterThan(core.lastReusedPromptTokens, 32)
+            core.resetPromptCache()
+        }
     }
 
     func testOverBudgetPromptKeepsCaretPrefixAndReusesItUntilNextTrimChunk() throws {
