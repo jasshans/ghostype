@@ -42,6 +42,59 @@ final class RecentWindowMemoryTests: XCTestCase {
         XCTAssertNil(memory.text(typingIn: back, screen: "Altceva"))
     }
 
+    /// A photo open in a viewer publishes no text at all; a chat behind a photo publishes only the chat.
+    func test_carriesTheWordsOfAPictureFromAnotherApp() async {
+        for lines in [[], ["Ana found this one for the trip"]] {
+            let words = ["Foldable Charger", "25", "www.mobileorigin.com"]
+            var viewer = window(lines: lines)
+            if !lines.isEmpty { viewer.pictures = [CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)] }
+            let memory = RecentWindowMemory(reader: FakeReader(window: viewer), pictureReader: FakePictures(words: words)) { _, _ in true }
+            memory.activated(mail)
+            memory.activated(slack)
+            await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
+            XCTAssertEqual(
+                memory.text(typingIn: field(902), screen: nil)?.body,
+                (["Foldable Charger", "www.mobileorigin.com"] + lines).joined(separator: "\n")
+            )
+        }
+    }
+
+    /// The picture is closed again before typing, and the chat behind it is on screen.
+    func test_carriesAPictureOpenedAndClosedInTheSameApp() async {
+        var viewer = window(lines: ["Ana found this one for the trip"])
+        viewer.pictures = [CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)]
+        let memory = RecentWindowMemory(
+            reader: FakeReader(window: viewer), pictureReader: FakePictures(words: ["Foldable Charger"]), clickSettle: .zero
+        ) { _, _ in true }
+        memory.activated(mail)
+        var isTyping = true
+        memory.isTyping = { isTyping }
+        memory.clicked()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertNil(memory.text(typingIn: field(902), screen: nil), "a focused field's own reading covers the window")
+        isTyping = false
+        memory.clicked()
+        await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
+        XCTAssertEqual(memory.text(typingIn: field(901), screen: "Ana found this one for the trip")?.body, "Foldable Charger")
+    }
+
+    /// Losing focus for a moment in the app being typed in used to push out what was read elsewhere.
+    func test_theAppBeingTypedInDoesNotPushOutTheOneBefore() async throws {
+        let memory = RecentWindowMemory(reader: FakeReader(window: window())) { _, _ in true }
+        memory.activated(mail)
+        memory.activated(slack)
+        await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
+        let chat = GhostypeTestFixtures.focusedInputSnapshot(
+            bundleIdentifier: "com.slack", processIdentifier: 902, precedingText: "", windowTitle: "Ana")
+        memory.left(chat, screen: "Do we meet on Friday evening?", written: "")
+        let same = try XCTUnwrap(memory.text(typingIn: field(902), screen: "Do we meet on Friday evening?"))
+        XCTAssertEqual(same.body, "The offsite moves to Thursday morning.")
+        memory.left(chat, screen: "Do we meet on Friday evening?", written: "")
+        let other = try XCTUnwrap(memory.text(typingIn: field(902), screen: "Another chat about something else"))
+        XCTAssertTrue(other.body.contains("The offsite moves to Thursday morning.\nSeen just before in "))
+        XCTAssertTrue(other.body.hasSuffix("Do we meet on Friday evening?"))
+    }
+
     func test_neverCarriesProtectedFields() {
         let memory = RecentWindowMemory(reader: FakeReader(window: window())) { _, urls in !urls.contains("https://blocked.example/a") }
         func chat(bundle: String = "com.slack", secure: Bool = false, terminal: Bool = false, url: String? = nil, title: String = "Chat")
@@ -162,4 +215,12 @@ struct FakeReader: AppTextReading {
     var window: AppWindowText?
     func readAroundFocus(processIdentifier: pid_t) async -> AppWindowText? { window }
     func readWindow(processIdentifier: pid_t) async -> AppWindowText? { window }
+}
+
+@MainActor
+private struct FakePictures: PictureTextReading {
+    let words: [String]
+    func lines(of pictures: [CGRect], in window: AppWindowText, processIdentifier: pid_t) async throws -> [[OCRTextHygiene.OCRLine]] {
+        pictures.map { _ in words.map { .init(text: $0, confidence: 1) } }
+    }
 }

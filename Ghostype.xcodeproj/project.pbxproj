@@ -168,6 +168,7 @@
 		21794DEE8042552B4D6B40B4 /* GhostypeInference-MIT.txt in Resources */ = {isa = PBXBuildFile; fileRef = A625DBECFE6C48E3A973589E /* GhostypeInference-MIT.txt */; };
 		219E2AF07519EC40E5A1C6AA /* KeyRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4B7FDF9DC62316875F11702 /* KeyRecorderView.swift */; };
 		224C025516364D8E48B89D80 /* GhostTextPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AD96962FD07F465F7ACA573 /* GhostTextPreview.swift */; };
+		225517FC218EE521F8128AF5 /* PictureTextReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CCA62326CE229D5774EC53D /* PictureTextReader.swift */; };
 		227D9F3396ACE185E4D7BF2C /* VisualContextExcerptSelectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32D0314085814EBFB7202BE2 /* VisualContextExcerptSelectorTests.swift */; };
 		22E36B393118DE86357BA989 /* TypefaceMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37E6909058585B73B088727C /* TypefaceMatcherTests.swift */; };
 		2316ED0B5927B1F1221C6863 /* TypingHistoryPhraseEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 582824CE7C3C090B026202E4 /* TypingHistoryPhraseEngine.swift */; };
@@ -714,6 +715,7 @@
 		969077E3D0F9DF202C4AECC7 /* FocusSessionScopedCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C87853CF49615CD2B610D8A /* FocusSessionScopedCacheTests.swift */; };
 		96BD9E3B07EF6F89077D04D2 /* EmojiRecentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD1B90034174C8ADCF3B0B6D /* EmojiRecentsTests.swift */; };
 		970E533831A4919D13FC0D76 /* SuggestionDismissalMemoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7C5D041785C83E96F39D08F /* SuggestionDismissalMemoryTests.swift */; };
+		9842961EAAF62EECF3AF2C91 /* PictureTextReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CCA62326CE229D5774EC53D /* PictureTextReader.swift */; };
 		98D7C1BDA243EF2C69ED36EF /* SuggestionCoordinator+TypingPrediction.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F2651CB29456114517674D /* SuggestionCoordinator+TypingPrediction.swift */; };
 		991032504FBD63DFE46C92B4 /* WebContentFieldDetectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F175D1997705E81B1CA6E77D /* WebContentFieldDetectorTests.swift */; };
 		994CEDFEC522D299CE888716 /* MPL-2.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = EBA49AB422F67566D2101A90 /* MPL-2.0.txt */; };
@@ -1552,6 +1554,7 @@
 		7BE798263FF56A21D021DE08 /* PermissionHostAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionHostAppTests.swift; sourceTree = "<group>"; };
 		7C499BC230AF1C212901667A /* GhostCaretRefinementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostCaretRefinementTests.swift; sourceTree = "<group>"; };
 		7CAED3C2C30D0308C05BE7ED /* MenuBarPresentationObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPresentationObserver.swift; sourceTree = "<group>"; };
+		7CCA62326CE229D5774EC53D /* PictureTextReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureTextReader.swift; sourceTree = "<group>"; };
 		7D66DF99A51ED5308278C7F5 /* IconStyleSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconStyleSettings.swift; sourceTree = "<group>"; };
 		7DA4B0AA9373A94E0C0FFDB5 /* he-100k.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "he-100k.txt"; sourceTree = "<group>"; };
 		7DE784D8D4837165BAA287E8 /* EmojiPickerPanelController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiPickerPanelController.swift; sourceTree = "<group>"; };
@@ -3777,6 +3780,7 @@
 			isa = PBXGroup;
 			children = (
 				867C6D68795004DCECB047A7 /* AppTextReader.swift */,
+				7CCA62326CE229D5774EC53D /* PictureTextReader.swift */,
 				4527B09BFE29C53EE3FEDEC0 /* RecentWindowMemory.swift */,
 				024A90EFF745954D4E863695 /* ScreenshotContextGenerator.swift */,
 				D8044AB3FAA6745A9B00BAD4 /* ScreenTextExtractor.swift */,
@@ -5008,6 +5012,7 @@
 				5154DBCF843A0C27DA335BF7 /* PermissionsPaneView.swift in Sources */,
 				19AFECD58A2C35C046B24264 /* PersistentMemoryStore.swift in Sources */,
 				8F50E844FE5F9B70DBAC9F58 /* PersonalDictionary.swift in Sources */,
+				225517FC218EE521F8128AF5 /* PictureTextReader.swift in Sources */,
 				5441E35D02DB4C1A8EC99636 /* PixelCaretLocator.swift in Sources */,
 				CFE5C46BC8DF7C592C228612 /* PopupChrome.swift in Sources */,
 				62EA9102CBD4935BCEEFA034 /* PostExhaustionAcceptanceState.swift in Sources */,
@@ -5393,6 +5398,7 @@
 				8878684F028B4B82E6FDBCB2 /* PermissionsPaneView.swift in Sources */,
 				9345C8F8B1459CDA4602E0AC /* PersistentMemoryStore.swift in Sources */,
 				C0DDBE3807B030D43AEBB53B /* PersonalDictionary.swift in Sources */,
+				9842961EAAF62EECF3AF2C91 /* PictureTextReader.swift in Sources */,
 				48F8712DA3E49415396CB54B /* PixelCaretLocator.swift in Sources */,
 				84A3C80BCD82019F40E954B9 /* PopupChrome.swift in Sources */,
 				2160CCD72077566EDF16474D /* PostExhaustionAcceptanceState.swift in Sources */,

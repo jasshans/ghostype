@@ -65,7 +65,8 @@ final class AppTextReaderTests: XCTestCase {
         let screen = PictureScreen()
         let ocr = PictureText()
         let generator = ScreenshotContextGenerator(
-            screenshotService: screen, textExtractor: ocr, appTextReader: FakeReader(window: chat), readsAppText: { true }
+            screenshotService: NoScreenshot(), appTextReader: FakeReader(window: chat),
+            pictureReader: PictureTextReader(extractor: ocr) { _, _ in screen.image() }, readsAppText: { true }
         )
         let field = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "")
         let first = try await generator.generateContext(for: field, configuration: .local)
@@ -151,18 +152,16 @@ private final class SequenceReader: AppTextReading, @unchecked Sendable {
     func readWindow(processIdentifier: pid_t) async -> AppWindowText? { window }
 }
 
-private final class PictureScreen: WindowScreenshotCapturing {
+private final class PictureScreen {
     /// Gray level of the composer at the bottom, which changes while typing.
     var draft: CGFloat = 1
 
-    func captureSnapshot(
-        around context: FocusedInputSnapshot, snapshotDimension: Int, capturesEntireWindow: Bool
-    ) async throws -> CapturedWindowScreenshot {
+    func image() -> CGImage {
         let canvas = CGContext(data: nil, width: 200, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         canvas.setFillColor(gray: draft, alpha: 1)
         canvas.fill(CGRect(x: 0, y: 0, width: 200, height: 20))
-        return CapturedWindowScreenshot(image: canvas.makeImage()!, windowTitle: "Chat")
+        return canvas.makeImage()!
     }
 }
 

@@ -139,6 +139,25 @@ struct WindowScreenshotService: WindowScreenshotCapturing {
         )
     }
 
+    /// The whole window of an app that sits at `frame` (display points, top-left origin), also when
+    /// another window now covers it.
+    static func captureWindow(processIdentifier: pid_t, frame: CGRect) async throws -> CGImage {
+        guard CGPreflightScreenCaptureAccess() else { throw WindowScreenshotError.screenRecordingPermissionMissing }
+        let service = WindowScreenshotService()
+        let content = try await service.currentShareableContent()
+        try Task.checkCancellation()
+        guard let window = content.windows.first(where: {
+            $0.owningApplication?.processID == processIdentifier && frame.insetBy(dx: -4, dy: -4).contains($0.frame)
+                && $0.frame.insetBy(dx: -4, dy: -4).contains(frame)
+        }) else { throw WindowScreenshotError.noVisibleWindowForProcess(processIdentifier) }
+        let scale = service.backingScaleFactor(for: window.frame)
+        let configuration = SCStreamConfiguration()
+        configuration.width = max(Int((window.frame.width * scale).rounded(.up)), 1)
+        configuration.height = max(Int((window.frame.height * scale).rounded(.up)), 1)
+        configuration.showsCursor = false
+        return try await service.captureImage(filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+    }
+
     /// The caret line, as wide as its field, in unit coordinates of `area` with the origin at the
     /// bottom left. `area` is in display points with a top-left origin, as AX and ScreenCaptureKit use.
     static func focusBounds(of context: FocusedInputSnapshot, in area: CGRect) -> CGRect {
