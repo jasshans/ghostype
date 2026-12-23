@@ -21,6 +21,16 @@ nonisolated struct AppWindowText: Sendable {
     var endsAtField = false
     /// False when time ran out first, so text may be missing.
     var isComplete = true
+    /// Where the pictures are, in the same unit coordinates as `lines`. An app publishes no text for them.
+    var pictures: [CGRect] = []
+
+    /// The picture's lines go where the picture is: before the first line below it.
+    mutating func insert(_ recognized: [OCRTextHygiene.OCRLine], from picture: CGRect) {
+        let index = lines.firstIndex { line in
+            line.boundingBox.map { $0.midY < picture.midY && $0.maxX > picture.minX && $0.minX < picture.maxX } ?? false
+        }
+        lines.insert(contentsOf: recognized, at: index ?? lines.count)
+    }
 
     /// Enough text in the field's own column. A sidebar alone means the app does not publish the part
     /// the user is writing in, and a screenshot would show more.
@@ -81,6 +91,10 @@ nonisolated private final class AppTextWalk {
         // One-line fields hold form entries: card numbers, codes, addresses.
         kAXTextFieldRole
     ]
+    /// A picture to click is a button in many web chats.
+    private static let pictureRoles: Set<String> = [kAXImageRole, kAXButtonRole]
+    /// Display points. Keeps profile pictures, icons, stickers and the rows of a chat list out.
+    private static let minimumPictureSide: CGFloat = 100
     private static let clippingRoles: Set<String> = [kAXScrollAreaRole, "AXWebArea"]
     private static let attributes = [
         kAXRoleAttribute, kAXSubroleAttribute, kAXValueAttribute, kAXPositionAttribute, kAXSizeAttribute,
@@ -114,11 +128,12 @@ nonisolated private final class AppTextWalk {
         }
         return AppWindowText(
             title: attribute(kAXTitleAttribute, of: window) as? String, urls: urls,
-            lines: AppTextFragment.lines(from: fragments, window: frame), frame: frame,
+            lines: AppTextFragment.lines(from: fragments.filter { !$0.isPicture }, window: frame), frame: frame,
             endsAtField: focused.flatMap(node).map { field in
                 [kAXTextAreaRole, kAXTextFieldRole].contains(field.role) && (field.frame?.minY ?? 0) > frame.midY
             } ?? false,
-            isComplete: !isOutOfTime
+            isComplete: !isOutOfTime,
+            pictures: fragments.filter(\.isPicture).map { AppTextFragment.unitRect($0.visible, in: frame) }
         )
     }
 
@@ -169,6 +184,11 @@ nonisolated private final class AppTextWalk {
     }
 
     private func text(of info: Node, element: AXUIElement, clip: CGRect, newestFirst: Bool) -> [AppTextFragment] {
+        if Self.pictureRoles.contains(info.role), let frame = info.frame {
+            let visible = frame.intersection(clip)
+            guard min(visible.width, visible.height) >= Self.minimumPictureSide else { return [] }
+            return [AppTextFragment(text: "", frame: frame, visible: visible, isPicture: true)]
+        }
         guard !Self.skippedRoles.contains(info.role), info.subrole != kAXSecureTextFieldSubrole else { return [] }
         if info.role == "AXWebArea", let url = attribute(kAXURLAttribute, of: element) {
             urls.append((url as? URL)?.absoluteString ?? url as? String ?? "")
@@ -229,6 +249,13 @@ nonisolated struct AppTextFragment {
     /// Display points, origin at the top left. `visible` is the part inside the window and its scroll area.
     let frame: CGRect
     let visible: CGRect
+    var isPicture = false
+
+    /// `rect` as a part of `window`, with the origin at the bottom left.
+    static func unitRect(_ rect: CGRect, in window: CGRect) -> CGRect {
+        CGRect(x: (rect.minX - window.minX) / window.width, y: 1 - (rect.maxY - window.minY) / window.height,
+               width: rect.width / window.width, height: rect.height / window.height)
+    }
 
     /// Longer pieces are split, so the excerpt's limit can take part of a long paragraph.
     private static let maximumLineLength = 200
@@ -277,10 +304,7 @@ nonisolated struct AppTextFragment {
         return pieces.enumerated().compactMap { index, piece in
             let line = CGRect(x: frame.minX, y: frame.minY + CGFloat(index) * height, width: frame.width, height: height)
             guard line.maxY > visible.minY, line.minY < visible.maxY else { return nil }
-            return OCRTextHygiene.OCRLine(text: String(piece), confidence: 1, boundingBox: CGRect(
-                x: (line.minX - window.minX) / window.width, y: 1 - (line.maxY - window.minY) / window.height,
-                width: line.width / window.width, height: line.height / window.height
-            ))
+            return OCRTextHygiene.OCRLine(text: String(piece), confidence: 1, boundingBox: Self.unitRect(line, in: window))
         }
     }
 }

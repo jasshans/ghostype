@@ -70,7 +70,10 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         let configuration: VisualContextConfiguration
         let extracted: ExtractedScreenText
     }
-    private static let extractionCacheLimit = 4
+    /// Room for the pictures of two chats, or for four windows.
+    private static let extractionCacheLimit = 6
+    /// Pictures read next to an app's own text, nearest to the field first.
+    private static let pictureLimit = 3
 
     init(
         screenshotService: (any WindowScreenshotCapturing)? = nil,
@@ -116,11 +119,7 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
 
         let extracted: ExtractedScreenText
         do {
-            let extractor = textExtractor ?? ScreenTextExtractor(
-                maxImageDimension: configuration.maxImageDimension,
-                maxRecognizedCharacters: configuration.maxRecognizedCharacters
-            )
-            extracted = try await extractor.extractText(from: screenshot.image)
+            extracted = try await extractor(for: configuration).extractText(from: screenshot.image)
             try Task.checkCancellation()
         } catch ScreenTextExtractionError.noRecognizedText {
             guard let windowTitle = screenshot.windowTitle else {
@@ -176,6 +175,7 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         }
         let focusBounds = WindowScreenshotService.focusBounds(of: context, in: window.frame)
         guard window.isUsable(focusBounds: focusBounds) else { return nil }
+        try await readPictures(in: &window, context: context, focusBounds: focusBounds, configuration: configuration)
         let text = try await selectedText(
             from: window.lines, context: context, focusBounds: focusBounds, configuration: configuration, isRecognized: false
         )
@@ -187,6 +187,74 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         let excerpt = VisualContextExcerpt(text: text)
         lastAppText = AppTextExcerpt(identity: context.identity, excerpt: excerpt)
         return excerpt
+    }
+
+    /// Adds the text inside the pictures near the field: a product photo, a screenshot someone sent.
+    /// Best effort: without it the app's own text is still a good excerpt.
+    private func readPictures(
+        in window: inout AppWindowText, context: FocusedInputSnapshot, focusBounds: CGRect, configuration: VisualContextConfiguration
+    ) async throws {
+        let pictures = window.pictures
+            .filter { $0.maxX > focusBounds.minX && $0.minX < focusBounds.maxX }
+            .sorted { abs($0.midY - focusBounds.midY) < abs($1.midY - focusBounds.midY) }
+            .prefix(Self.pictureLimit)
+        guard !pictures.isEmpty,
+              let image = try? await captureScreenshot(for: context, configuration: configuration, onStatusChange: nil).image
+        else { return try Task.checkCancellation() }
+        for picture in pictures {
+            let pixels = CGRect(
+                x: picture.minX * CGFloat(image.width), y: (1 - picture.maxY) * CGFloat(image.height),
+                width: picture.width * CGFloat(image.width), height: picture.height * CGFloat(image.height)
+            ).integral
+            guard let crop = await Task.detached(priority: .utility, operation: { Self.copy(pixels, of: image) }).value else { continue }
+            let recognized = try await pictureLines(crop, configuration: configuration)
+            // Text over a picture, such as a caption, may be published as well.
+            let known = window.lines.compactMap(\.boundingBox)
+            window.insert(recognized.compactMap { line in
+                let box = line.boundingBox.map {
+                    CGRect(x: picture.minX + $0.minX * picture.width, y: picture.minY + $0.minY * picture.height,
+                           width: $0.width * picture.width, height: $0.height * picture.height)
+                } ?? picture
+                let text = OCRTextHygiene.clean(lines: [line], fieldText: "", maxChars: 200)
+                guard !text.isEmpty, !known.contains(where: { $0.contains(CGPoint(x: box.midX, y: box.midY)) }) else { return nil }
+                return .init(text: text, confidence: line.confidence, boundingBox: box)
+            }, from: picture)
+        }
+    }
+
+    /// Its own pixels: a cropped `CGImage` still points into the whole screenshot, whose hash changes with every key.
+    nonisolated private static func copy(_ pixels: CGRect, of image: CGImage) -> CGImage? {
+        guard let crop = image.cropping(to: pixels), let context = CGContext(
+            data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        return context.makeImage()
+    }
+
+    /// Reads each picture once: a photo without text is remembered as well.
+    private func pictureLines(_ picture: CGImage, configuration: VisualContextConfiguration) async throws -> [OCRTextHygiene.OCRLine] {
+        let hash = await Task.detached(priority: .utility) { Self.pixelHash(of: picture, excluding: nil) }.value
+        try Task.checkCancellation()
+        if let hash, let cached = cachedExtraction(for: hash, configuration: configuration) { return cached.lines }
+        do {
+            let extracted = try await extractor(for: configuration).extractText(from: picture)
+            storeExtraction(extracted, for: hash, configuration: configuration)
+            return extracted.lines
+        } catch ScreenTextExtractionError.noRecognizedText {
+            storeExtraction(ExtractedScreenText(text: "", lineCount: 0), for: hash, configuration: configuration)
+            return []
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return []
+        }
+    }
+
+    private func extractor(for configuration: VisualContextConfiguration) -> any ScreenTextExtracting {
+        textExtractor ?? ScreenTextExtractor(
+            maxImageDimension: configuration.maxImageDimension, maxRecognizedCharacters: configuration.maxRecognizedCharacters
+        )
     }
 
     /// The previous excerpt, once, when the app was too busy to answer in time. A screenshot of the same
