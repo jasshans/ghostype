@@ -16,6 +16,15 @@ final class SeenCurrencyTests: XCTestCase {
         XCTAssertEqual(corrected("the price is $249", ".99 RON"), ".99")
     }
 
+    /// A payslip: the amount is written the local way, and some amounts only stand in the same table.
+    func testSeparatorsAndTablesDoNotHideTheCurrency() {
+        let payslip = "136,275.50\n804,120.50\nGross Pay\n$136,275.50\n1,043,518.62"
+        XCTAssertEqual(corrected("it is ", "136.275,50 RON", seen: payslip), "$136,275.50")
+        XCTAssertEqual(corrected("it is ", "1.043.518,62 RON", seen: payslip), "$1,043,518.62")
+        XCTAssertEqual(corrected("it is ", "136.275,50 RON", seen: payslip + "\n136.275,50 RON was wrong"), "$136,275.50")
+        XCTAssertEqual(corrected("it is ", "1.500,00 RON", seen: "$20\nSuma RON\n1.500,00"), "1.500,00 RON")
+    }
+
     func testRightAndUnknownCurrenciesStay() {
         for text in ["149.99 dollars", "$149.99 USD", "650 RON", "4.35 lei", "149 RON", "149.99, Ron said"] {
             XCTAssertEqual(corrected("the price is ", text), text)

@@ -69,7 +69,7 @@ final class PictureTextReader: PictureTextReading {
         if let known = known.first(where: { $0.hash == hash }) { return known.lines }
         let lines: [OCRTextHygiene.OCRLine]
         do {
-            lines = try await extractor.extractText(from: picture).lines.map { Self.withCents($0, in: picture) }
+            lines = try await extractor.extractText(from: picture).lines.map { Self.withCents(Self.withSeparators($0), in: picture) }
         } catch ScreenTextExtractionError.noRecognizedText {
             lines = []
         } catch {
@@ -78,6 +78,17 @@ final class PictureTextReader: PictureTextReading {
         }
         if let hash { known = Array((known + [(hash, lines)]).suffix(Self.cacheLimit)) }
         return lines
+    }
+
+    /// A comma in print is easily read as a dot: "$136.275.50" for "$136,275.50".
+    nonisolated private static func withSeparators(_ line: OCRTextHygiene.OCRLine) -> OCRTextHygiene.OCRLine {
+        let text = line.text.replacing(/\d[\d.,]*(\s\d\d\b)?/) { number -> String in
+            let number = number.output.0
+            guard let parts = number.wholeMatch(of: /(\d{1,3})[.,](\d{3})([.,])\s?(\d\d)/)?.output,
+                  parts.3 == "." || !number.contains(" ") else { return String(number) }
+            return "\(parts.1)\(parts.3 == "." ? "," : ".")\(parts.2)\(parts.3)\(parts.4)"
+        }
+        return .init(text: text, confidence: line.confidence, boundingBox: line.boundingBox)
     }
 
     /// Shops print the cents small and raised, which is read as "$14999". The last digit then has nothing

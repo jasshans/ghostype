@@ -84,6 +84,18 @@ final class AppTextReaderTests: XCTestCase {
 
     /// A busy app keeps the last excerpt once instead of swapping to a screenshot and back. Text from
     /// the app also keeps words that only look like recognition errors.
+    func test_repairsTheSeparatorsOfAmountsInPictures() async throws {
+        let cases = ["$136.275.50": "$136,275.50", "205,000. 12": "205,000.12", "136.275,50 lei": "136.275,50 lei",
+                     "1,043,518.62": "1,043,518.62", "192.168.100.20": "192.168.100.20", "Total 1,000. 25 items": "Total 1,000.25 items",
+                     "1,000, 25 of them": "1,000, 25 of them"]
+        for (read, expected) in cases {
+            let reader = PictureTextReader(extractor: PriceText(text: read)) { _, _ in PictureScreen().image() }
+            let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+            let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+            XCTAssertEqual(lines.first?.map(\.text), [expected])
+        }
+    }
+
     /// Vision reads small raised cents as further digits of the price.
     func test_readsRaisedCentsAsCents() async throws {
         for (raised, expected) in [(true, "$149.99"), (false, "$14999")] {
@@ -214,8 +226,9 @@ private struct NoScreenshot: WindowScreenshotCapturing {
 
 @MainActor
 private struct PriceText: ScreenTextExtracting {
-    let box: CGRect
+    var text = "$14999"
+    var box = CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.1)
     func extractText(from image: CGImage) async throws -> ExtractedScreenText {
-        ExtractedScreenText(text: "$14999", lineCount: 1, lines: [.init(text: "$14999", confidence: 1, boundingBox: box)])
+        ExtractedScreenText(text: text, lineCount: 1, lines: [.init(text: text, confidence: 1, boundingBox: box)])
     }
 }

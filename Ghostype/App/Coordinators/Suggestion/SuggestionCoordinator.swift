@@ -178,6 +178,8 @@ final class SuggestionCoordinator: ObservableObject {
     /// because both describe the in-flight request, and every reader is already guarded by the
     /// work-id check that makes "in flight" meaningful.
     var latestRequestPrecedingText: String?
+    /// All the model saw: a long number in it is not made up.
+    var latestRequestPrompt = ""
     /// True once the continuation of the active suggestion has been prefetched, so the extra
     /// generation happens at most once per suggestion however many characters are typed through it.
     /// Cleared whenever the session is torn down or replaced.

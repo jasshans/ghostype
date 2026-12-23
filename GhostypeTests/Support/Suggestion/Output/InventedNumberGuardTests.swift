@@ -20,6 +20,15 @@ final class InventedNumberGuardTests: XCTestCase {
         XCTAssertFalse(invented("Reach me at 07700900123. Again, that's ", "07700900123"))
     }
 
+    /// Also while it is still being streamed: the amount used to flash and vanish at its last digits.
+    func testNumberOnScreenIsAllowed() {
+        for completion in ["$136.275.5", "$136.275.50", "1.043.518,62"] {
+            XCTAssertTrue(invented("Gross pay: ", completion), completion)
+            XCTAssertFalse(CompletionSeamGuard.introducesInventedNumber(
+                precedingText: "Gross pay: ", completion: completion, seenText: "Gross Pay\n$136.275.50\n1,043,518.62"), completion)
+        }
+    }
+
     func testShortNumbersStayEligible() {
         XCTAssertFalse(invented("See you at ", "10:30 on 14 May 2026"))
         XCTAssertFalse(invented("It costs ", "£1,250 per month"))

@@ -14,7 +14,7 @@ extension SuggestionCoordinator {
             let following = String(prediction.dropFirst(visibleText.count))
             if case .show = CompletionSeamGuard.presentation(
                 precedingText: context.precedingText + visibleText + " ", completion: following,
-                isFinal: isFinal, spellingAssessment: { self.completionSpellingAssessment(for: $0) }
+                isFinal: isFinal, seenText: latestRequestPrompt, spellingAssessment: { self.completionSpellingAssessment(for: $0) }
             ) { buffered = prediction }
         }
         if !isFinal {
@@ -41,7 +41,7 @@ extension SuggestionCoordinator {
         let knownReferences = knownReferenceWords(context: context)
         return CompletionSeamGuard.presentation(
             precedingText: context.precedingText, completion: text, isFinal: isFinal,
-            repairsMissingSpace: settingsSnapshot.selectedEngine != .llamaOpenSource,
+            repairsMissingSpace: settingsSnapshot.selectedEngine != .llamaOpenSource, seenText: latestRequestPrompt,
             spellingAssessment: { word in
                 if knownReferences.contains(word.lowercased()) { return .known }
                 if let cached = self.suggestionStreamingState.spellingAssessments[word] { return cached }
