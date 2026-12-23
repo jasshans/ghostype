@@ -29,7 +29,6 @@ extension SuggestionCoordinator {
         // The debounce window adapts to how quickly the engine produces text: none when a warm
         // request shows its first text fast, calmer when the model is slow (fewer doomed
         // generations to cancel). The configured value is the fallback until a latency exists.
-        // The per-app acceptance delay stays on top: it is a learned preference, not a latency.
         let debounceMilliseconds = DebouncePolicy.milliseconds(
             lastGenerationLatencyMilliseconds:
                 lastLatencyByEngine[settingsSnapshot.selectedEngine],
@@ -37,8 +36,6 @@ extension SuggestionCoordinator {
                 typicalFirstTextLatency(engine: settingsSnapshot.selectedEngine),
             fallback: settingsSnapshot.debounceMilliseconds,
             engine: settingsSnapshot.selectedEngine
-        ) + AppAcceptanceLearning.extraDelayMilliseconds(
-            bundleIdentifier: focusModel.snapshot.bundleIdentifier, defaults: userDefaults
         )
         // The debounce clock starts at the keystroke, not here. The host-publish poll has already
         // consumed real wall time waiting for the host to publish the keystroke to AX, and that
@@ -168,7 +165,8 @@ extension SuggestionCoordinator {
             clipboardContext: clipboardContext,
             visualContextSummary: visualContextSummary,
             historyExamples: historyExamples(for: context),
-            learnedVocabulary: learnedVocabulary(for: context)
+            learnedVocabulary: learnedVocabulary(for: context),
+            recentWindow: recentWindow(for: context)
         )
         latestGenerationNumber = context.generation
         let request = requestBuildResult.request
@@ -369,7 +367,8 @@ extension SuggestionCoordinator {
             clipboardContext: clipboardContext,
             visualContextSummary: visualContextSummary,
             historyExamples: historyExamples(for: context),
-            learnedVocabulary: learnedVocabulary(for: context)
+            learnedVocabulary: learnedVocabulary(for: context),
+            recentWindow: recentWindow(for: context)
         )
         latestGenerationNumber = context.generation
         let request = requestBuildResult.request
@@ -442,7 +441,8 @@ extension SuggestionCoordinator {
                 ? visualContextCoordinator.excerpt(for: context)
                 : nil,
             historyExamples: historyExamples(for: context),
-            learnedVocabulary: learnedVocabulary(for: context)
+            learnedVocabulary: learnedVocabulary(for: context),
+            recentWindow: recentWindow(for: context)
         )
         let request = requestBuildResult.request
         let suggestionEngine = suggestionEngine
@@ -1023,7 +1023,6 @@ extension SuggestionCoordinator {
         // One shown event per suggestion: this is the only place a fresh generation becomes
         // visible (re-presentations after partial accepts reuse the same session).
         qualityMetricsStore.recordShown(recoveringSuppression: result.suppressionReason)
-        AppAcceptanceLearning.recordShown(bundleIdentifier: liveContext.bundleIdentifier, defaults: userDefaults)
         let session = startCompletionSession(prediction: prediction, visibleText: visibleText,
             context: liveContext, latency: result.latency, isFinal: true, wordEndingOnly: wordEndingOnly,
             alternatives: result.alternatives)
@@ -1601,9 +1600,26 @@ extension SuggestionCoordinator {
             focusSnapshot: snapshot,
             matching: identity
         ) else {
+            // An empty field has nothing to complete yet, but it will: read its screen text into the
+            // model now, so the first word typed does not wait for it.
+            if case .supported = snapshot.capability, let context = snapshot.context,
+               context.identity == identity, context.precedingText.allSatisfy(\.isWhitespace),
+               currentDisabledReason(focusSnapshot: snapshot) == nil {
+                preloadEmptyField(context)
+            }
             return
         }
 
         schedulePrediction()
+    }
+
+    /// Once when the field is entered, then at most every 30 seconds: beside an answer that is still
+    /// being written the screen text changes every few seconds, and each load costs a second of GPU.
+    private func preloadEmptyField(_ context: FocusedInputSnapshot) {
+        let session = "\(context.focusChangeSequence)|\(context.elementIdentifier)"
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = emptyFieldPreload, last.session == session, now - last.uptime < 30 { return }
+        emptyFieldPreload = (session, now)
+        prewarmEngineForCurrentField(rawContext: context)
     }
 }

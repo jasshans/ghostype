@@ -61,7 +61,8 @@ extension SuggestionCoordinator {
             visualContextSummary: permissionManager.screenRecordingGranted
                 ? visualContextCoordinator.excerpt(for: session.baseContext) : nil,
             historyExamples: historyExamples(for: context),
-            learnedVocabulary: learnedVocabulary(for: context)).request
+            learnedVocabulary: learnedVocabulary(for: context),
+            recentWindow: recentWindow(for: context)).request
         continuationWorkController.replaceDebouncedWork(delayMilliseconds: 0) { [weak self] workID in
             guard let self else { return }
             await self.awaitCachedGenerationContextResetIfNeeded()

@@ -29,7 +29,8 @@ enum SettingsItem: String, CaseIterable, Identifiable {
     case lightFocusChecks
     case hostTextCheckInterval
     case lightScreenReading
-    case learnAppAcceptance
+    case readAppText
+    case recentWindow
     case showFollowingWords
     case inlineMacros
     case onboarding
@@ -139,7 +140,8 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .lightFocusChecks: return "Light Focus Checks"
         case .hostTextCheckInterval: return "Typing Check Interval"
         case .lightScreenReading: return "Lighter Screen Reading"
-        case .learnAppAcceptance: return "Learn From Your Apps"
+        case .readAppText: return "Read Text Directly from Apps"
+        case .recentWindow: return "Remember the Window You Just Left"
         case .suggestWithinWords: return "Suggest while typing a word"
         case .showFollowingWords: return "Show following words"
         case .acceptPunctuation: return "Accept Punctuation With Word"
@@ -240,7 +242,8 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .lightFocusChecks: return "battery.75percent"
         case .hostTextCheckInterval: return "keyboard"
         case .lightScreenReading: return "text.viewfinder"
-        case .learnAppAcceptance: return "app.badge.checkmark"
+        case .readAppText: return "text.alignleft"
+        case .recentWindow: return "macwindow.on.rectangle"
         case .suggestWithinWords: return "text.cursor"
         case .showFollowingWords: return "text.word.spacing"
         case .acceptPunctuation: return "textformat.abc"
@@ -331,8 +334,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .developmentDebugOverlays: return .general
         #endif
         case .reuseContextBetweenKeystrokes, .rememberRecentFields, .adaptSpeedToMac, .shorterContext,
-             .lightFocusChecks, .hostTextCheckInterval, .lightScreenReading,
-             .learnAppAcceptance:
+             .lightFocusChecks, .hostTextCheckInterval, .lightScreenReading, .readAppText, .recentWindow:
             return .speed
         case .enableGlobally, .useScreenContext, .openAtLogin, .includeClipboardContext, .includeAppContext,
              .allowMultiLine, .suggestWithinWords, .predictAheadWhileTyping, .showFollowingWords,
@@ -374,8 +376,8 @@ enum SettingsItem: String, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .enableGlobally: return "Turn Ghostype on or off everywhere without quitting."
-        case .useScreenContext: return "Help suggestions understand surrounding text using screenshots of the focused window. " +
-            "Screenshots are processed on your Mac and are never stored or sent anywhere."
+        case .useScreenContext: return "Help suggestions understand the window you are typing in, from its text or a screenshot. " +
+            "Both are processed on your Mac and are never stored or sent anywhere."
         case .openAtLogin: return "Start Ghostype automatically when you log in."
         case .includeClipboardContext: return "Let suggestions reference what you last copied."
         case .includeAppContext: return "Tell the model which app and window you are typing in."
@@ -388,7 +390,8 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .lightFocusChecks: return "Check the focused field quickly only while a suggestion shows."
         case .hostTextCheckInterval: return "Adjust how often Ghostype checks that your latest keystroke reached the app."
         case .lightScreenReading: return "Read on-screen text with the faster, lighter recognizer."
-        case .learnAppAcceptance: return "Suggest less eagerly in apps where you rarely accept."
+        case .readAppText: return "Take on-screen text from the app itself, and from a screenshot only when it shares too little."
+        case .recentWindow: return "Let suggestions use the app window you were just reading. Kept in memory for ten minutes."
         case .suggestWithinWords: return "Show new suggestions inside a word, or wait for a space or punctuation."
         case .showFollowingWords: return "Preview the following phrase, or reveal one word at a time as you type or accept."
         case .acceptPunctuation: return "Also accept trailing commas and periods with a word."
@@ -520,10 +523,12 @@ enum SettingsItem: String, CaseIterable, Identifiable {
             return ["battery", "power", "focus", "poll", "polling", "cpu", "energy", "light"]
         case .hostTextCheckInterval:
             return ["typing", "keystroke", "milliseconds", "ms", "lag", "delay", "check", "polling", "cpu"]
+        case .readAppText:
+            return ["screen", "text", "accessibility", "app", "screenshot", "read", "context", "faster"]
+        case .recentWindow:
+            return ["window", "previous", "recent", "last", "switch", "remember", "context", "privacy"]
         case .lightScreenReading:
             return ["screen", "ocr", "vision", "read", "battery", "cpu", "fast", "light", "context"]
-        case .learnAppAcceptance:
-            return ["app", "apps", "learn", "accept", "acceptance", "battery", "quiet", "per app"]
         case .personalDictionary:
             return ["dictionary", "names", "terms", "words", "vocabulary", "spelling", "personal", "jargon"]
         case .predictAheadWhileTyping:

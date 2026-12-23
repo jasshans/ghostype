@@ -37,12 +37,23 @@ protocol ScreenshotContextGenerating {
 @MainActor
 final class ScreenshotContextGenerator: ScreenshotContextGenerating {
     private enum ContextSource: String {
+        case appText = "app_text"
         case ocrFallback = "ocr_fallback"
+    }
+
+    private struct AppTextExcerpt {
+        let identity: FocusedInputIdentity
+        let excerpt: VisualContextExcerpt
+        var wasHeld = false
     }
 
     private let screenshotService: any WindowScreenshotCapturing
     private let textExtractor: (any ScreenTextExtracting)?
     private let configuration: VisualContextConfiguration
+    private let appTextReader: (any AppTextReading)?
+    private let readsAppText: () -> Bool
+    /// The last excerpt read from an app, for a busy moment in the same field (see `heldAppText`).
+    private var lastAppText: AppTextExcerpt?
 
     /// Recent OCR extractions keyed by a pixel hash of the captured crop outside the focused field,
     /// so refocusing a window whose content has not changed, or typing into a field while the rest
@@ -64,8 +75,12 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
     init(
         screenshotService: (any WindowScreenshotCapturing)? = nil,
         textExtractor: (any ScreenTextExtracting)? = nil,
-        configuration: VisualContextConfiguration? = nil
+        configuration: VisualContextConfiguration? = nil,
+        appTextReader: (any AppTextReading)? = nil,
+        readsAppText: @escaping () -> Bool = { SpeedSettings.isReadAppTextEnabled(.standard) }
     ) {
+        self.appTextReader = appTextReader
+        self.readsAppText = readsAppText
         let actualConfig = configuration ?? .default
         self.screenshotService = screenshotService ?? WindowScreenshotService()
         self.textExtractor = textExtractor
@@ -80,6 +95,9 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         onStatusChange: (@MainActor @Sendable (VisualContextStatus) -> Void)? = nil
     ) async throws -> VisualContextExcerpt {
         let configuration = override ?? self.configuration
+        if let excerpt = try await appTextExcerpt(for: context, configuration: configuration, onStatusChange: onStatusChange) {
+            return excerpt
+        }
         let screenshot = try await captureScreenshot(for: context, configuration: configuration, onStatusChange: onStatusChange)
         try Task.checkCancellation()
 
@@ -138,6 +156,49 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         )
     }
 
+    /// The excerpt from the app's own text, or nil when a screenshot is needed: the reader is off, or
+    /// the app publishes too little around the field.
+    private func appTextExcerpt(
+        for context: FocusedInputSnapshot,
+        configuration: VisualContextConfiguration,
+        onStatusChange: (@MainActor @Sendable (VisualContextStatus) -> Void)?
+    ) async throws -> VisualContextExcerpt? {
+        guard let appTextReader, configuration.capturesEntireWindow, readsAppText() else { return nil }
+        onStatusChange?(.extractingText)
+        let started = ProcessInfo.processInfo.systemUptime
+        let window = await appTextReader.readAroundFocus(processIdentifier: context.processIdentifier)
+        try Task.checkCancellation()
+        if window?.isComplete != true, let held = heldAppText(for: context) { return held }
+        guard var window else { return nil }
+        // The draft reaches the prompt on its own, so it is neither context nor a sign of a good read.
+        if let field = WindowScreenshotService.fieldRegion(of: context, in: window.frame) {
+            window.lines = field.excluding(window.lines)
+        }
+        let focusBounds = WindowScreenshotService.focusBounds(of: context, in: window.frame)
+        guard window.isUsable(focusBounds: focusBounds) else { return nil }
+        let text = try await selectedText(
+            from: window.lines, context: context, focusBounds: focusBounds, configuration: configuration, isRecognized: false
+        )
+        guard hasMeaningfulSignal(text, configuration: configuration) else { return nil }
+        GhostypeLogger.app.debug(
+            "Visual context ready source=\(ContextSource.appText.rawValue) chars=\(text.count)",
+            metadata: ["read_ms": .stringConvertible(Int((ProcessInfo.processInfo.systemUptime - started) * 1000))]
+        )
+        let excerpt = VisualContextExcerpt(text: text)
+        lastAppText = AppTextExcerpt(identity: context.identity, excerpt: excerpt)
+        return excerpt
+    }
+
+    /// The previous excerpt, once, when the app was too busy to answer in time. A screenshot of the same
+    /// screen breaks its lines elsewhere, which would count as a new screen and restart the context
+    /// twice. Only with a draft long enough to tell two chats apart, as in `SuggestionCoordinator`.
+    private func heldAppText(for context: FocusedInputSnapshot) -> VisualContextExcerpt? {
+        guard let last = lastAppText, !last.wasHeld, last.identity == context.identity,
+              context.precedingText.count >= 12 else { return nil }
+        lastAppText?.wasHeld = true
+        return last.excerpt
+    }
+
     /// Hygiene, normalization, bounding, and the meaningful-signal gate, shared by the fresh and
     /// cache-hit paths so a hit stays byte-identical to re-OCRing the same pixels. The field-text
     /// stripping in particular must rerun per call: the cached extraction may have been taken when
@@ -156,26 +217,9 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         // long document the region is only the caret's line (see `FocusedFieldScreenRegion`).
         let lines = screenshot.fieldRegion?.excluding(extracted.lines) ?? extracted.lines
         let droppedFieldLineCount = extracted.lines.count - lines.count
-        // Filter OCR corruption (garbled / symbol-noise / digit-substituted lines) and strip any
-        // line that merely echoes the user's own field text, then sanitize for prompt-injection
-        // safety. No model summarization: a base model conditions fine on cleaned raw context, and
-        // the old summary step cost an extra generation per refresh and could hallucinate.
-        let normalizedText = await Task.detached(priority: .utility) {
-            let cleanedOCR = configuration.capturesEntireWindow ? VisualContextExcerptSelector.select(
-                lines: lines,
-                fieldText: context.precedingText + " " + context.trailingText,
-                focusBounds: screenshot.focusBounds,
-                maxCharacters: configuration.maxSummaryCharacters
-            ) : OCRTextHygiene.clean(
-                lines: lines,
-                fieldText: context.precedingText + " " + context.trailingText,
-                maxChars: configuration.maxRecognizedCharacters
-            )
-            return configuration.capturesEntireWindow
-                ? PromptContextSanitizer.sanitize(cleanedOCR, maxCharacters: configuration.maxRecognizedCharacters)
-                : PromptContextSanitizer.sanitizeOCR(cleanedOCR, maxCharacters: configuration.maxRecognizedCharacters)
-        }.value
-        try Task.checkCancellation()
+        let finalContextText = try await selectedText(
+            from: lines, context: context, focusBounds: screenshot.focusBounds, configuration: configuration
+        )
 
         if GhostypeDebugOptions.isEnabled {
             saveDebugScreenshot(
@@ -185,7 +229,6 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
             )
         }
 
-        let finalContextText = boundedSummaryText(normalizedText, configuration: configuration)
         guard hasMeaningfulSignal(finalContextText, configuration: configuration) else {
             throw ScreenshotContextGenerationError.unavailable(
                 "The screenshot did not contain enough visible text to build prompt context."
@@ -201,6 +244,39 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         )
 
         return VisualContextExcerpt(text: finalContextText)
+    }
+
+    /// The part of `lines` the prompt gets, from either source.
+    private func selectedText(
+        from lines: [OCRTextHygiene.OCRLine],
+        context: FocusedInputSnapshot,
+        focusBounds: CGRect?,
+        configuration: VisualContextConfiguration,
+        isRecognized: Bool = true
+    ) async throws -> String {
+        // Filter OCR corruption (garbled / symbol-noise / digit-substituted lines) and strip any
+        // line that merely echoes the user's own field text, then sanitize for prompt-injection
+        // safety. No model summarization: a base model conditions fine on cleaned raw context, and
+        // the old summary step cost an extra generation per refresh and could hallucinate.
+        let normalizedText = await Task.detached(priority: .utility) {
+            let cleanedOCR = configuration.capturesEntireWindow ? VisualContextExcerptSelector.select(
+                lines: lines,
+                fieldText: context.precedingText + " " + context.trailingText,
+                focusBounds: focusBounds,
+                maxCharacters: configuration.maxSummaryCharacters,
+                maxTokens: configuration.maxSummaryTokens,
+                isRecognized: isRecognized
+            ) : OCRTextHygiene.clean(
+                lines: lines,
+                fieldText: context.precedingText + " " + context.trailingText,
+                maxChars: configuration.maxRecognizedCharacters
+            )
+            return configuration.capturesEntireWindow
+                ? PromptContextSanitizer.sanitize(cleanedOCR, maxCharacters: configuration.maxRecognizedCharacters)
+                : PromptContextSanitizer.sanitizeOCR(cleanedOCR, maxCharacters: configuration.maxRecognizedCharacters)
+        }.value
+        try Task.checkCancellation()
+        return boundedSummaryText(normalizedText, configuration: configuration)
     }
 
     // MARK: - Extraction cache

@@ -234,8 +234,8 @@ struct GeneralPaneView: View {
             return "Unavailable while Screen Recording is off. Grant permission to help suggestions " +
                 "understand surrounding text."
         }
-        return "Help suggestions understand surrounding text using screenshots of the focused window. " +
-            "Screenshots are processed on your Mac and are never stored or sent anywhere."
+        return "Help suggestions understand the window you are typing in, from its text or a screenshot. " +
+            "Both are processed on your Mac and are never stored or sent anywhere."
     }
 
     private var multiLineEnabledBinding: Binding<Bool> {

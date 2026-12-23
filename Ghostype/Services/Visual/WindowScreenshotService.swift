@@ -129,30 +129,43 @@ struct WindowScreenshotService: WindowScreenshotCapturing {
 
         let image = try await captureImage(filter: filter, configuration: configuration)
         try Task.checkCancellation()
-        let field = convertBetweenAppKitAndCG(rect: context.inputFrameRect ?? context.caretRect)
-        let caret = convertBetweenAppKitAndCG(rect: context.caretRect)
-        // Vision uses bottom-left unit coordinates; AX/SCK use display points. Carry only this
-        // small geometric value into selection, never the AX element or window itself.
-        let focusBounds = CGRect(
-            x: (field.minX - sourceRect.minX) / sourceRect.width,
-            y: 1 - (caret.maxY - sourceRect.minY) / sourceRect.height,
-            width: field.width / sourceRect.width,
-            height: caret.height / sourceRect.height
-        )
-        // The element's own frame, not the widened `inputFrameRect`: widening reaches neighbouring
-        // labels and buttons that are screen context, not the user's text.
-        let fieldRegion = context.elementFrameRect.flatMap {
-            FocusedFieldScreenRegion(
-                fieldFrame: convertBetweenAppKitAndCG(rect: $0), caretFrame: caret, captureRect: sourceRect,
-                fieldTextIsComplete: !context.precedingTextMayBeTruncated && !context.trailingTextMayBeTruncated
-            )
-        }
+        let focusBounds = Self.focusBounds(of: context, in: sourceRect)
+        let fieldRegion = Self.fieldRegion(of: context, in: sourceRect)
         return CapturedWindowScreenshot(
             image: image,
             windowTitle: matchingWindow.title,
             focusBounds: focusBounds,
             fieldRegion: fieldRegion
         )
+    }
+
+    /// The caret line, as wide as its field, in unit coordinates of `area` with the origin at the
+    /// bottom left. `area` is in display points with a top-left origin, as AX and ScreenCaptureKit use.
+    static func focusBounds(of context: FocusedInputSnapshot, in area: CGRect) -> CGRect {
+        let height = NSScreen.primaryDisplayHeight
+        let field = DisplayCoordinateConverter.flipped(context.inputFrameRect ?? context.caretRect, primaryDisplayHeight: height)
+        let caret = DisplayCoordinateConverter.flipped(context.caretRect, primaryDisplayHeight: height)
+        return CGRect(
+            x: (field.minX - area.minX) / area.width,
+            y: 1 - (caret.maxY - area.minY) / area.height,
+            width: field.width / area.width,
+            height: caret.height / area.height
+        )
+    }
+
+    /// Where the field itself lies in `area`, given as for `focusBounds`. The element's own frame, not
+    /// the widened `inputFrameRect`: widening reaches neighbouring labels and buttons that are screen
+    /// context, not the user's text.
+    static func fieldRegion(of context: FocusedInputSnapshot, in area: CGRect) -> FocusedFieldScreenRegion? {
+        let height = NSScreen.primaryDisplayHeight
+        return context.elementFrameRect.flatMap {
+            FocusedFieldScreenRegion(
+                fieldFrame: DisplayCoordinateConverter.flipped($0, primaryDisplayHeight: height),
+                caretFrame: DisplayCoordinateConverter.flipped(context.caretRect, primaryDisplayHeight: height),
+                captureRect: area,
+                fieldTextIsComplete: !context.precedingTextMayBeTruncated && !context.trailingTextMayBeTruncated
+            )
+        }
     }
 
     /// The process's normal-layer on-screen window numbers, front-most first. ScreenCaptureKit's

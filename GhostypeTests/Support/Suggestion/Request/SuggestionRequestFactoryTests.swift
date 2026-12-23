@@ -51,6 +51,21 @@ final class SuggestionRequestFactoryTests: XCTestCase {
         }
     }
 
+    /// Screen text 0 in the Speed pane means off for Apple Intelligence too, which has its own prompt.
+    func test_screenTextLimitOfZeroTurnsItOffForEveryEngine() {
+        var configuration = SuggestionConfiguration.standard
+        configuration.maxScreenCharacters = 0
+        for engine in [SuggestionEngineKind.llamaOpenSource, .appleIntelligence] {
+            let result = SuggestionRequestFactory.buildRequest(
+                context: GhostypeTestFixtures.focusedInputContext(precedingText: "Please send "),
+                settings: GhostypeTestFixtures.settingsSnapshot(selectedEngine: engine),
+                configuration: configuration, visualContextSummary: "The project meeting agenda"
+            )
+            XCTAssertNil(result.request.visualContextSummary)
+            XCTAssertFalse(result.request.prompt.contains("project meeting"))
+        }
+    }
+
     /// Screen contents never leave the Mac: the OpenAI-compatible engine may point at a
     /// network URL, so the factory drops the visual-context excerpt for it entirely —
     /// the same guarantee learned vocabulary and typing history already carry.

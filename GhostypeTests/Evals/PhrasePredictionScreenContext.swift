@@ -34,11 +34,11 @@ enum PhrasePredictionScreenContext {
                 OCRTextHygiene.OCRLine(text: $0, confidence: 0.99,
                     boundingBox: CGRect(x: 0.12, y: 0.12, width: 0.78, height: 0.04))
             }
-            let visual = VisualContextConfiguration.forEngine(.llamaOpenSource)
+            let visual = VisualContextConfiguration.forEngine(.llamaOpenSource, limits: configuration)
             excerpt = VisualContextExcerptSelector.select(
                 lines: lines, fieldText: checkpoint.prefix,
                 focusBounds: CGRect(x: 0.12, y: 0.05, width: 0.78, height: 0.15),
-                maxCharacters: visual.maxSummaryCharacters
+                maxCharacters: visual.maxSummaryCharacters, maxTokens: visual.maxSummaryTokens
             )
         } else {
             excerpt = nil

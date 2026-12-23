@@ -15,7 +15,11 @@ nonisolated struct VisualContextConfiguration: Equatable, Sendable {
     let maxImageDimension: Int
     let minRecognizedCharacterCount: Int
     let maxRecognizedCharacters: Int
-    let maxSummaryCharacters: Int
+    var maxSummaryCharacters: Int
+    /// The excerpt's share of the prompt, in estimated tokens. Applied while lines are still ranked by
+    /// distance from the field: cutting the finished excerpt later always lost its last lines, which
+    /// in a chat are the newest messages.
+    var maxSummaryTokens = Int.max
     var capturesEntireWindow = false
 
     /// Larger context stays on-device. The endpoint profile keeps the smaller shipped crop,
@@ -33,6 +37,23 @@ nonisolated struct VisualContextConfiguration: Equatable, Sendable {
 
     static func forEngine(_ engine: SuggestionEngineKind) -> Self {
         engine == .openAICompatible ? .default : .local
+    }
+
+    /// `forEngine` bounded by what the prompt will really carry: the Speed pane's screen text limit
+    /// and, for the local model, the screen's share of the prompt size.
+    @MainActor
+    static func forEngine(_ engine: SuggestionEngineKind, limits: SuggestionConfiguration) -> Self {
+        var result = forEngine(engine)
+        let label = BaseCompletionPromptRenderer.screenLabel
+        // 0 turns the text off when the request is built; the capture itself stays valid.
+        if engine != .openAICompatible, limits.maxScreenCharacters > label.count {
+            result.maxSummaryCharacters = min(result.maxSummaryCharacters, limits.maxScreenCharacters - label.count)
+        }
+        if engine == .llamaOpenSource {
+            result.maxSummaryTokens = BaseCompletionPromptRenderer.screenTokenShare(of: limits.llamaPromptTokenBudget)
+                - TokenCountEstimator.estimate(label)
+        }
+        return result
     }
 
     static let `default` = VisualContextConfiguration(
