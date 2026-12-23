@@ -77,6 +77,8 @@ final class RecentWindowMemory: RecentWindowProviding {
     private let pictureReader: (any PictureTextReading)?
     /// Whether a text field has focus. Then its own screen reading covers the window.
     var isTyping: () -> Bool = { false }
+    /// The page just left takes a moment to read, and by then the next field is already in use.
+    var onRemembered: () -> Void = {}
     /// The user's own rules: the switch, pause, disabled apps and disabled sites.
     private let isAllowed: (_ bundleIdentifier: String?, _ urls: [String]) -> Bool
     /// Keeps counting while the Mac sleeps, unlike a plain task sleep on older systems.
@@ -151,6 +153,8 @@ final class RecentWindowMemory: RecentWindowProviding {
 
     private func read(_ app: App) async -> Remembered? {
         guard mayRead(app, urls: []), let window = await reader.readWindow(processIdentifier: app.processIdentifier),
+              // Without its address a web page cannot be held against the sites that are off.
+              !(app.isBrowser && window.urls.allSatisfy(\.isEmpty)),
               mayRead(app, urls: window.urls), !PrivateWindowDetector.isPrivate(window, app: app) else { return nil }
         let expires = now() + Self.lifetime
         let read = Remembered(
@@ -219,10 +223,11 @@ final class RecentWindowMemory: RecentWindowProviding {
         if shownField != field { (shownField, shown) = (field, [:]) }
         let parts = remembered.compactMap { visible($0, typingIn: field, screen: screen) }.suffix(2)
         guard let first = parts.first, let last = parts.last else { return nil }
-        // Two places share the space, a page more than a chat, and what one does not need goes to the other.
+        // Two places share the space, a page more than a chat and the newer page more than the one before it,
+        // and what one does not need goes to the other.
         let total = Self.maximumCharacters
         let isOnly = parts.count == 1
-        let share = first.isConversation == last.isConversation ? total / 2 : first.isConversation ? total / 3 : total * 2 / 3
+        let share = first.isConversation && last.isConversation ? total / 2 : last.isConversation ? total * 2 / 3 : total / 3
         let body = Self.body(of: first, limit: isOnly ? total : max(share, total - Self.size(of: last)))
         guard !isOnly else { return RecentWindowText(heading: Self.heading(first.app), body: body, keepsEnd: first.keepsEnd) }
         let rest = Self.body(of: last, limit: max(total - share, total - Self.size(of: first)) - 1)
@@ -289,6 +294,7 @@ final class RecentWindowMemory: RecentWindowProviding {
         if window.pictures.isEmpty, let old { (window.pictures, window.picturesExpire) = (old.pictures, old.picturesExpire) }
         remembered = remembered.filter { $0.place != window.place }.suffix(Self.maximumPlaces - 1) + [window]
         scheduleExpiry()
+        onRemembered()
     }
 
     private func scheduleExpiry() {

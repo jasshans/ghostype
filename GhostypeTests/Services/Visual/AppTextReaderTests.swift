@@ -112,6 +112,21 @@ final class AppTextReaderTests: XCTestCase {
         ])
     }
 
+    /// A table: every amount goes to the name on its row, also when it is read column by column.
+    func test_joinsTheAmountsOfATableRowToItsName() async throws {
+        func line(_ text: String, _ x: Double, _ y: Double) -> OCRTextHygiene.OCRLine {
+            .init(text: text, confidence: 1, boundingBox: CGRect(x: x, y: y, width: 0.15, height: 0.03))
+        }
+        let table = [line("Income Tax", 0.1, 0.6), line("Pension", 0.1, 0.5), line("-40.00", 0.4, 0.6), line("-25.00", 0.4, 0.5),
+                     line("480.00", 0.7, 0.6), line("300.00", 0.7, 0.5), line("Two columns of text", 0.1, 0.2), line("are not a table", 0.6, 0.2)]
+        let reader = PictureTextReader(extractor: TileText(lines: table)) { _, _ in PictureScreen().image() }
+        let window = AppWindowText(title: "", urls: [], lines: [], frame: .zero)
+        let lines = try await reader.lines(of: [CGRect(x: 0, y: 0, width: 1, height: 1)], in: window, processIdentifier: 1)
+        XCTAssertEqual(lines.first?.map(\.text), [
+            "Income Tax: -40.00 480.00", "Pension: -25.00 300.00", "Two columns of text", "are not a table"
+        ])
+    }
+
     /// Vision reads small raised cents as further digits of the price.
     func test_readsRaisedCentsAsCents() async throws {
         for (raised, expected) in [(true, "$149.99"), (false, "$14999")] {
@@ -176,7 +191,12 @@ final class AppTextReaderTests: XCTestCase {
         photo.image = NSImage(size: photo.frame.size)
         let avatar = NSImageView(frame: CGRect(x: 300, y: 300, width: 40, height: 40))
         avatar.image = NSImage(size: avatar.frame.size)
-        [photo, avatar, covered, label, secret, draft].forEach(content.addSubview)
+        // Chrome reports text scrolled out of view like this: a line of one point at the window's edge.
+        let hidden = NSView(frame: CGRect(x: 20, y: 398, width: 450, height: 1))
+        hidden.setAccessibilityElement(true)
+        hidden.setAccessibilityRole(.staticText)
+        hidden.setAccessibilityValue("A comment far down the page")
+        [photo, avatar, covered, label, secret, hidden, draft].forEach(content.addSubview)
         host.contentView = content
         host.makeKeyAndOrderFront(nil)
         host.makeFirstResponder(draft)
@@ -192,6 +212,11 @@ final class AppTextReaderTests: XCTestCase {
         XCTAssertFalse(text.contains("hunter2"))
         XCTAssertFalse(text.contains("My own draft"))
         XCTAssertFalse(text.contains("behind the floating composer"))
+        XCTAssertFalse(text.contains("far down the page"))
+        let page = AppTextReader.walk(pid, aroundFocus: false)?.lines.map(\.text) ?? []
+        XCTAssertTrue(page.contains("The newest message sits right above the composer"))
+        XCTAssertFalse(page.contains("A comment far down the page"))
+        XCTAssertFalse(page.contains("hunter2"))
         XCTAssertEqual(read.pictures.count, 1, "the photo, not the avatar")
         XCTAssertEqual(read.pictures.first.map { $0.width * read.frame.width } ?? 0, 200, accuracy: 4)
     }

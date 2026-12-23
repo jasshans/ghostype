@@ -46,13 +46,15 @@ nonisolated struct AppWindowText: Sendable {
 nonisolated protocol AppTextReading: Sendable {
     /// Text around the focused field, nearest first until time runs out.
     func readAroundFocus(processIdentifier: pid_t) async -> AppWindowText?
-    /// Text of the app's focused window from its top.
+    /// Text of the app's focused window, from its middle outwards until time runs out.
     func readWindow(processIdentifier: pid_t) async -> AppWindowText?
 }
 
 nonisolated struct AppTextReader: AppTextReading {
     /// Off the main thread: a slow app must delay its own context, never the user's typing.
     private static let queue = DispatchQueue(label: "ghostype.app-text", qos: .userInitiated)
+    /// Its own queue: the page just left must not hold up the text around the field now in use.
+    private static let pageQueue = DispatchQueue(label: "ghostype.page-text", qos: .userInitiated)
 
     func readAroundFocus(processIdentifier: pid_t) async -> AppWindowText? {
         await read(processIdentifier, aroundFocus: true)
@@ -66,7 +68,7 @@ nonisolated struct AppTextReader: AppTextReading {
         // Within one process macOS answers on the calling thread, and AppKit views allow only the main one.
         guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         return await withCheckedContinuation { continuation in
-            Self.queue.async { continuation.resume(returning: Self.walk(pid, aroundFocus: aroundFocus)) }
+            (aroundFocus ? Self.queue : Self.pageQueue).async { continuation.resume(returning: Self.walk(pid, aroundFocus: aroundFocus)) }
         }
     }
 
@@ -79,6 +81,8 @@ nonisolated struct AppTextReader: AppTextReading {
 /// One walk over a window's Accessibility tree. Lives for a single read, on the reader's queue.
 nonisolated private final class AppTextWalk {
     private static let timeLimit: TimeInterval = 0.15
+    /// Nobody waits for the page that was left, and a long article takes this long.
+    private static let pageTimeLimit: TimeInterval = 0.4
     /// Per element, so one stuck view costs a part of the time limit instead of all of it.
     private static let messagingTimeout: Float = 0.05
     /// Children of a long list outside the window: after this many in a row the rest is not visible either.
@@ -109,10 +113,11 @@ nonisolated private final class AppTextWalk {
         let children: [AXUIElement]
     }
 
-    private let deadline = ProcessInfo.processInfo.systemUptime + timeLimit
+    private var deadline = ProcessInfo.processInfo.systemUptime + timeLimit
     private var urls: [String] = []
 
     func run(pid: pid_t, aroundFocus: Bool) -> AppWindowText? {
+        if !aroundFocus { deadline += Self.pageTimeLimit - Self.timeLimit }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Self.messagingTimeout)
         let focused = element(kAXFocusedUIElementAttribute, of: app)
@@ -123,13 +128,18 @@ nonisolated private final class AppTextWalk {
         if aroundFocus {
             guard let focused else { return nil }
             fragments = surroundings(of: focused, window: window, clip: frame)
+        } else if let middle = middle(of: frame, in: app, window: window), let info = node(middle) {
+            // First of all: no address, no check against the sites that are off.
+            urls = addresses(above: middle, window: window)
+            let own = text(of: info, element: middle, clip: frame, newestFirst: false)
+            fragments = surroundings(of: middle, window: window, clip: frame, startingWith: own)
         } else {
             fragments = collect(root.children, clip: frame, newestFirst: false)
         }
         return AppWindowText(
             title: attribute(kAXTitleAttribute, of: window) as? String, urls: urls,
             lines: AppTextFragment.lines(from: fragments.filter { !$0.isPicture }, window: frame), frame: frame,
-            endsAtField: focused.flatMap(node).map { field in
+            endsAtField: focused.flatMap { node($0) }.map { field in
                 [kAXTextAreaRole, kAXTextFieldRole].contains(field.role) && (field.frame?.minY ?? 0) > frame.midY
             } ?? false,
             isComplete: !isOutOfTime,
@@ -137,23 +147,64 @@ nonisolated private final class AppTextWalk {
         )
     }
 
+    /// The element in the middle of the window, where the eyes are. A gap between paragraphs belongs to a
+    /// large container, so a few more places are tried for one that holds text itself.
+    private func middle(of frame: CGRect, in app: AXUIElement, window: AXUIElement) -> AXUIElement? {
+        var fallback: AXUIElement?
+        for (across, down) in [(0.5, 0.5), (0.4, 0.45), (0.5, 0.6), (0.4, 0.35), (0.5, 0.7), (0.6, 0.4)] {
+            var found: AXUIElement?
+            let position = CGPoint(x: frame.minX + frame.width * across, y: frame.minY + frame.height * down)
+            guard AXUIElementCopyElementAtPosition(app, Float(position.x), Float(position.y), &found) == .success, let found,
+                  element(kAXWindowAttribute, of: found).map({ CFEqual($0, window) }) == true else { continue }
+            if attribute(kAXRoleAttribute, of: found) as? String == kAXStaticTextRole { return found }
+            fallback = fallback ?? found
+        }
+        return fallback
+    }
+
+    /// The pages `inner` is in, the outermost first: a frame inside a page is not what the user went to.
+    private func addresses(above inner: AXUIElement, window: AXUIElement) -> [String] {
+        var found: [String] = []
+        var current = inner
+        for _ in 0..<100 where !CFEqual(current, window) {
+            guard let parent = element(kAXParentAttribute, of: current) else { break }
+            if attribute(kAXRoleAttribute, of: parent) as? String == "AXWebArea" { found.insert(address(of: parent), at: 0) }
+            current = parent
+        }
+        return found
+    }
+
+    private func address(of page: AXUIElement) -> String {
+        let url = attribute(kAXURLAttribute, of: page)
+        return (url as? URL)?.absoluteString ?? url as? String ?? ""
+    }
+
     /// Climbs from the field to the window. At each level the siblings before the field come first,
     /// nearest first: in a chat that is the newest message above the composer.
     ///
     /// The tree also lists text that a floating composer covers. Parts laid out side by side do not
     /// overlap, so text inside the area of the part being climbed out of is behind it, and is left out.
-    private func surroundings(of focused: AXUIElement, window: AXUIElement, clip: CGRect) -> [AppTextFragment] {
-        var found: [AppTextFragment] = []
+    ///
+    /// `own` is the text of a place that is no field. Nothing floats over it, and whatever is on screen next
+    /// to it starts right beside it, so a long list is left after a few hidden entries.
+    private func surroundings(
+        of focused: AXUIElement, window: AXUIElement, clip: CGRect, startingWith own: [AppTextFragment]? = nil
+    ) -> [AppTextFragment] {
+        var found = own ?? []
         var current = focused
         var inner = node(focused)?.frame ?? .null
-        for _ in 0..<60 where !isOutOfTime && !CFEqual(current, window) {
-            guard let parent = element(kAXParentAttribute, of: current), let info = node(parent) else { break }
+        for _ in 0..<100 where !isOutOfTime && !CFEqual(current, window) {
+            // A list of hundreds of comments takes longer to answer than one paragraph.
+            let left = max(0.01, deadline - ProcessInfo.processInfo.systemUptime)
+            guard let parent = element(kAXParentAttribute, of: current), let info = node(parent, timeout: Float(left)) else { break }
             let index = info.children.firstIndex { CFEqual($0, current) } ?? info.children.count
             let bounds = clipped(clip, by: info)
-            let before = collect(Array(info.children[..<index]), clip: bounds, newestFirst: true)
-            let after = collect(Array(info.children.dropFirst(index + 1)), clip: bounds, newestFirst: false)
+            let before = collect(Array(info.children[..<index]), clip: bounds, newestFirst: true, besideVisible: own != nil)
+            let after = collect(
+                Array(info.children.dropFirst(index + 1)), clip: bounds, newestFirst: false, besideVisible: own != nil
+            )
             let isBehind = { (fragment: AppTextFragment) in
-                inner.contains(CGPoint(x: fragment.visible.midX, y: fragment.visible.midY))
+                own == nil && inner.contains(CGPoint(x: fragment.visible.midX, y: fragment.visible.midY))
             }
             found = before.filter { !isBehind($0) } + found + after.filter { !isBehind($0) }
             current = parent
@@ -163,23 +214,33 @@ nonisolated private final class AppTextWalk {
     }
 
     /// The text under `elements` in document order, whichever end the walk starts from.
-    private func collect(_ elements: [AXUIElement], clip: CGRect, newestFirst: Bool) -> [AppTextFragment] {
+    private func collect(
+        _ elements: [AXUIElement], clip: CGRect, newestFirst: Bool, besideVisible: Bool = false
+    ) -> [AppTextFragment] {
         var groups: [[AppTextFragment]] = []
+        var squeezed: [(info: Node, element: AXUIElement)] = []
         var hiddenRun = 0
-        var sawVisible = false
+        var sawVisible = besideVisible
         for child in newestFirst ? elements.reversed() : elements {
             guard !isOutOfTime, !(sawVisible && hiddenRun >= Self.hiddenRunLimit) else { break }
             guard let info = node(child) else { continue }
-            if let frame = info.frame, !frame.isEmpty {
-                guard frame.intersects(clip) else {
-                    hiddenRun += 1
-                    continue
-                }
-                hiddenRun = 0
-                sawVisible = true
+            let frame = info.frame ?? .infinite
+            guard frame.isEmpty || frame.intersects(clip) else {
+                hiddenRun += 1
+                continue
             }
+            // Chrome squeezes what is scrolled out of view into a line of a point or less at the window's edge.
+            guard min(frame.width, frame.height) > 1 else {
+                hiddenRun += 1
+                if !info.children.isEmpty, squeezed.count < Self.hiddenRunLimit { squeezed.append((info, child)) }
+                continue
+            }
+            hiddenRun = 0
+            sawVisible = true
             groups.append(text(of: info, element: child, clip: clip, newestFirst: newestFirst))
         }
+        // A box without a height of its own can still hold a whole visible page.
+        if groups.isEmpty { groups = squeezed.map { text(of: $0.info, element: $0.element, clip: clip, newestFirst: newestFirst) } }
         return (newestFirst ? groups.reversed() : groups).flatMap { $0 }
     }
 
@@ -190,9 +251,7 @@ nonisolated private final class AppTextWalk {
             return [AppTextFragment(text: "", frame: frame, visible: visible, isPicture: true)]
         }
         guard !Self.skippedRoles.contains(info.role), info.subrole != kAXSecureTextFieldSubrole else { return [] }
-        if info.role == "AXWebArea", let url = attribute(kAXURLAttribute, of: element) {
-            urls.append((url as? URL)?.absoluteString ?? url as? String ?? "")
-        }
+        if info.role == "AXWebArea" { urls.append(address(of: element)) }
         if info.role == kAXStaticTextRole || info.role == kAXTextAreaRole {
             guard let value = info.value, let frame = info.frame else { return [] }
             return [AppTextFragment(text: value, frame: frame, visible: frame.intersection(clip))]
@@ -208,8 +267,8 @@ nonisolated private final class AppTextWalk {
     private var isOutOfTime: Bool { ProcessInfo.processInfo.systemUptime >= deadline }
 
     /// All of a node's facts in one request to the app; one request each would be six times slower.
-    private func node(_ element: AXUIElement) -> Node? {
-        AXUIElementSetMessagingTimeout(element, Self.messagingTimeout)
+    private func node(_ element: AXUIElement, timeout: Float = messagingTimeout) -> Node? {
+        AXUIElementSetMessagingTimeout(element, timeout)
         var raw: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, Self.attributes, [], &raw) == .success,
               let values = raw as? [AnyObject], values.count == 6, let role = values[0] as? String else { return nil }
