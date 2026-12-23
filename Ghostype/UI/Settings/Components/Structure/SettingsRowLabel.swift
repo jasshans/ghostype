@@ -13,10 +13,13 @@ struct SettingsRowLabel: View {
     /// without competing with the control on the trailing edge. Decorative: hidden from VoiceOver
     /// because the title already names the setting.
     var systemImage: String?
+    /// Optional last line: what the setting costs, set apart from what it does.
+    var tradeoff: String?
 
-    init(title: String, description: String, systemImage: String? = nil) {
+    init(title: String, description: String, tradeoff: String? = nil, systemImage: String? = nil) {
         self.title = title
         self.description = description
+        self.tradeoff = tradeoff
         self.systemImage = systemImage
     }
 
@@ -34,6 +37,12 @@ struct SettingsRowLabel: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if let tradeoff {
+                    Text(tradeoff)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

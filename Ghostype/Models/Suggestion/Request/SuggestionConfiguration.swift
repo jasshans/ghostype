@@ -233,6 +233,8 @@ enum SpeedSettings {
 
     static let lightFocusChecksKey = "ghostypeSpeedLightFocusChecks"
     static let lightScreenReadingKey = "ghostypeSpeedLightScreenReading"
+    nonisolated static let readAppTextKey = "ghostypeSpeedReadAppText"
+    nonisolated static let recentWindowKey = "ghostypeSpeedRecentWindow"
     static let hostTextCheckIntervalKey = "ghostypeSpeedHostTextCheckIntervalMs"
     static let modelLoadingModeKey = "ghostypeSpeedModelLoadingMode"
     nonisolated static let quantizedKVCacheKey = "ghostypeSpeedQuantizedKVCache"
@@ -260,6 +262,16 @@ enum SpeedSettings {
     /// Default OFF: fast OCR costs some accuracy in the screen text the model reads.
     nonisolated static func isLightScreenReadingEnabled(_ defaults: UserDefaults) -> Bool {
         defaults.object(forKey: lightScreenReadingKey) as? Bool ?? false
+    }
+
+    /// Default ON: the app's own text is faster than a screenshot and has no misread words.
+    nonisolated static func isReadAppTextEnabled(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: readAppTextKey) as? Bool ?? true
+    }
+
+    /// Default ON: kept in memory only, and never for password managers or private windows.
+    nonisolated static func isRecentWindowEnabled(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: recentWindowKey) as? Bool ?? true
     }
 
     static let hostTextCheckIntervalRange = 4...40
@@ -300,18 +312,18 @@ enum SpeedSettings {
     /// The hint shown next to each box: what the chosen number trades.
     static func screenCharactersHint(_ value: Int) -> String {
         switch value {
-        case 3000...: "High: most screen detail, slowest after the screen changes"
+        case 3000...: "High: most detail"
         case 1500..<3000: "Medium: balanced"
-        case 1..<1500: "Low: fastest, little screen detail"
-        default: "Off: no screen text in the prompt"
+        case 1..<1500: "Low: fastest"
+        default: "Off: no screen text"
         }
     }
 
     static func promptTokensHint(_ value: Int) -> String {
         switch value {
-        case 1500...: "High: full context, slowest when the prompt is re-read"
+        case 1500...: "High: full context"
         case 900..<1500: "Medium: balanced"
-        default: "Low: fastest, least context"
+        default: "Low: fastest"
         }
     }
 

@@ -186,7 +186,7 @@ final class BaseCompletionPromptRendererTests: XCTestCase {
         XCTAssertEqual(prompt, "Nearby on screen: green\n\nabc")
     }
 
-    /// `maxScreenCharacters` caps the labelled screen section (label included), keeping its start.
+    /// `maxScreenCharacters` caps the labelled screen section (label included), keeping its end.
     func test_maxScreenCharactersCapsTheLabelledSection() {
         let prompt = BaseCompletionPromptRenderer.prompt(
             prefixText: "xyz",
@@ -195,7 +195,7 @@ final class BaseCompletionPromptRendererTests: XCTestCase {
             visualContextSummary: "abcdefghij",
             maxScreenCharacters: 25
         )
-        XCTAssertEqual(prompt, "Nearby on screen: abcdefg\n\nxyz")
+        XCTAssertEqual(prompt, "Nearby on screen: defghij\n\nxyz")
     }
 
     /// An over-long prefix keeps its END (the text touching the caret) and starves all context.
@@ -207,6 +207,30 @@ final class BaseCompletionPromptRendererTests: XCTestCase {
             contextBudget: 5
         )
         XCTAssertEqual(prompt, "world")
+    }
+
+    /// Long screen text used to push notes and past writing out of the prompt, and to lose its own
+    /// newest lines. Every section now keeps a place, and none changes size while the draft grows.
+    func test_everySectionKeepsItsPlaceWhileTheDraftGrows() {
+        let screen = (1...200).map { "Message number \($0) in this conversation" }.joined(separator: "\n")
+        var heads = Set<String>()
+        for words in [0, 40, 400] {
+            let draft = String(repeating: "word ", count: words)
+            let prompt = BaseCompletionPromptRenderer.prompt(
+                prefixText: draft, applicationName: "Slack", userName: nil,
+                extendedContext: String(repeating: "I plan product work. ", count: 32),
+                visualContextSummary: screen,
+                historyExamples: ["See you at the usual place.", String(repeating: "a long example ", count: 40)],
+                tokenBudget: 1100
+            )
+            XCTAssertLessThanOrEqual(TokenCountEstimator.estimate(prompt), 1100)
+            XCTAssertTrue(prompt.contains("Notes the writer keeps in mind: I plan"))
+            XCTAssertTrue(prompt.contains("“See you at the usual place.”"))
+            XCTAssertTrue(prompt.contains("Message number 200 in this conversation\n"))
+            XCTAssertFalse(prompt.contains("Message number 1 in"))
+            heads.insert(prompt.components(separatedBy: "\n\n")[0])
+        }
+        XCTAssertEqual(heads.count, 1)
     }
 
     /// The following section is all-or-nothing: a partial quote or bare label would otherwise be
@@ -247,6 +271,21 @@ final class BaseCompletionPromptRendererTests: XCTestCase {
             extendedContext: notes
         )
         XCTAssertEqual(prompt, "Notes the writer keeps in mind: \(notes)\n\nabc")
+    }
+
+    /// The few tokens left after the larger sections used to go to a label with nothing behind it.
+    func test_tightBudgetNeverLeavesABareLabel() {
+        let clip = "the final offsite agenda with the room numbers and the train times for everyone"
+        for noteWords in 20...90 {
+            let prompt = BaseCompletionPromptRenderer.prompt(
+                prefixText: "See you ", applicationName: "Slack", userName: nil,
+                extendedContext: String(repeating: "note ", count: noteWords), clipboardContext: clip,
+                visualContextSummary: String(repeating: "A message about the offsite.\n", count: 60), tokenBudget: 300
+            )
+            if let section = prompt.components(separatedBy: "\n\n").first(where: { $0.hasPrefix("On") }) {
+                XCTAssertGreaterThanOrEqual(section.count, 55, "\(noteWords) words of notes: \(section)")
+            }
+        }
     }
 
     /// A long host and title can exceed the surface section's 240-character ceiling. Metadata must

@@ -298,13 +298,14 @@ struct SuggestionSettingsStore {
         SpeedSettings.autoTuneKey,
         SpeedSettings.lightFocusChecksKey,
         SpeedSettings.lightScreenReadingKey,
+        SpeedSettings.readAppTextKey,
+        SpeedSettings.recentWindowKey,
         SpeedSettings.hostTextCheckIntervalKey,
         SpeedSettings.modelLoadingModeKey,
         SpeedSettings.quantizedKVCacheKey,
         SpeedSettings.rememberRecentFieldsKey,
         SpeedSettings.screenCharactersKey,
-        SpeedSettings.promptTokensKey,
-        AppAcceptanceLearning.enabledKey
+        SpeedSettings.promptTokensKey
     ]
 
     // MARK: - Load
@@ -791,6 +792,9 @@ struct SuggestionSettingsStore {
         // The custom indicator icon feature was removed; scrub any previously-persisted PNG so
         // users who picked one in an older build get the default cat icon back automatically.
         userDefaults.removeObject(forKey: "ghostypeCustomIndicatorImageData")
+        // Likewise the per-app acceptance counts of the removed "Learn from your apps". Its switch stays
+        // stored: an older build run on the same Mac would otherwise turn the feature back on.
+        userDefaults.removeObject(forKey: "ghostypeAppAcceptanceCounts")
 
         return data
     }

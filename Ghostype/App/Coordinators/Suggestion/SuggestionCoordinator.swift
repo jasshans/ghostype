@@ -248,10 +248,11 @@ final class SuggestionCoordinator: ObservableObject {
     /// The cached learned vocabulary for prompt conditioning. Optional so test rigs run without
     /// it; the provider itself returns nothing while memory is off or for the endpoint engine.
     let memoryContext: (any SuggestionMemoryContextProviding)?
+    /// The empty field whose context was loaded last, and when (see `preloadEmptyField`).
+    var emptyFieldPreload: (session: String, uptime: TimeInterval)?
+    /// The window the user just left. Optional like the providers above.
+    let recentWindowProvider: (any RecentWindowProviding)?
 
-    /// Examples of the user's past writing for this field, for every request built from it.
-    /// Every request kind (ordinary, speculative, continuation, prewarm) passes the same examples so
-    /// their prompts share one head and the llama KV cache stays reusable between them.
     /// A screen capture produced new context for `identity`'s field (see `onInjectedContextReady`).
     private func handleVisualContextReady(_ identity: FocusedInputIdentity) {
         guard focusModel.snapshot.context?.identity == identity else { return }
@@ -265,9 +266,14 @@ final class SuggestionCoordinator: ObservableObject {
             }
             return
         }
-        // A host may expose identical URL/title/geometry for two chats. Changed screen text
-        // is then our next navigation signal. Retire visible tails as well as cached/async
-        // work; keeping an old tail stable would let it outlive arbitrarily many refreshes.
+        // The visible suggestion still continues this exact draft: a new message arrived or a page
+        // moved. Keep it, and read the new screen text into the model for the next one.
+        if let live = focusModel.snapshot.context, visibleSuggestionContinues(live) {
+            prewarmBehindVisibleSuggestion(rawContext: live)
+            return
+        }
+        // A host may expose identical URL/title/geometry for two chats. Changed screen text is
+        // then our next navigation signal. Retire visible tails as well as cached/async work.
         suggestionAnchorCache = SuggestionAnchorCache()
         clipboardPrefaceMemo = nil
         cancelPredictionWork()
@@ -276,10 +282,41 @@ final class SuggestionCoordinator: ObservableObject {
         schedulePredictionForCurrentFocusIfPossible(matching: identity)
     }
 
+    /// Reading a changed prompt stops whatever the model is still writing, and the words it had by then
+    /// would count as its whole answer. So this waits while the suggestion or its continuation is not
+    /// finished; the next request then reads the new screen text itself.
+    private func prewarmBehindVisibleSuggestion(rawContext: FocusedInputSnapshot) {
+        guard case .ready = state, preparedContinuation == nil || preparedContinuation?.text != nil else { return }
+        // A prefetch was built on the old screen text, and a cancelled one is not cached.
+        continuationPrefetchTask?.cancel()
+        prewarmEngineForCurrentField(rawContext: rawContext)
+    }
+
+    /// Whether the visible suggestion was made for the text now in `live`, letters typed through it
+    /// included. Two chats can share every identity fact, and then only the draft tells them apart,
+    /// so a draft too short to be distinctive does not count (`shouldHoldExcerpt` uses the same 12).
+    private func visibleSuggestionContinues(_ live: FocusedInputSnapshot) -> Bool {
+        guard overlayState.isVisible, let session = interactionState.activeSession,
+              live.precedingText.count >= 12,
+              live.sessionIdentity == session.baseContext.sessionIdentity,
+              live.trailingText == session.baseContext.trailingText else { return false }
+        return live.precedingText
+            == session.baseContext.precedingText + session.fullText.prefix(session.consumedCharacterCount)
+    }
+
+    /// Examples of the user's past writing for this field, for every request built from it.
+    /// Every request kind (ordinary, speculative, continuation, prewarm) passes the same examples so
+    /// their prompts share one head and the llama KV cache stays reusable between them.
     func historyExamples(for context: FocusedInputContext) -> [String] {
         historyPin.resolve(session: promptPinSession(context)) {
             historyProvider?.historyExamples(for: context, engine: settingsSnapshot.selectedEngine) ?? []
         }
+    }
+
+    /// The window left before this field. Not pinned: it only changes with an app switch, and it must
+    /// go when its time is up.
+    func recentWindow(for context: FocusedInputContext) -> RecentWindowText? {
+        recentWindowProvider?.text(typingIn: context.processIdentifier)
     }
 
     /// Learned vocabulary for this request, for every request built from it. Like the history
@@ -325,6 +362,7 @@ final class SuggestionCoordinator: ObservableObject {
         historyProvider: (any SuggestionHistoryProviding)? = nil,
         memoryRecorder: (any SuggestionMemoryRecording)? = nil,
         memoryContext: (any SuggestionMemoryContextProviding)? = nil,
+        recentWindowProvider: (any RecentWindowProviding)? = nil,
         userDefaults: UserDefaults = .standard
     ) {
         let storedTotalTabAcceptedWordCount = userDefaults.integer(
@@ -352,6 +390,7 @@ final class SuggestionCoordinator: ObservableObject {
         self.historyProvider = historyProvider
         self.memoryRecorder = memoryRecorder
         self.memoryContext = memoryContext
+        self.recentWindowProvider = recentWindowProvider
         self.userDefaults = userDefaults
         settingsSnapshot = suggestionSettings.snapshot
         // These collaborators isolate "how overlay/logging works" from "when the coordinator

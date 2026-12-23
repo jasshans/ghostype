@@ -100,7 +100,7 @@ extension SuggestionCoordinator {
                isFastModeEnabled: settingsSnapshot.isFastModeEnabled
            ) {
             visualContextCoordinator.startSessionIfNeeded(
-                for: context, configuration: .forEngine(settingsSnapshot.selectedEngine)
+                for: context, configuration: .forEngine(settingsSnapshot.selectedEngine, limits: configuration)
             )
         }
 
@@ -150,7 +150,7 @@ extension SuggestionCoordinator {
             isFastModeEnabled: settingsSnapshot.isFastModeEnabled
         ) {
             visualContextCoordinator.startSessionIfNeeded(
-                for: focusedContext, configuration: .forEngine(settingsSnapshot.selectedEngine)
+                for: focusedContext, configuration: .forEngine(settingsSnapshot.selectedEngine, limits: configuration)
             )
         }
 
@@ -215,7 +215,7 @@ extension SuggestionCoordinator {
     /// Fire-and-forget warmup that builds a minimal request shape for the current focus and asks
     /// the routed engine to prime itself. Generation 0 is intentional — prewarm requests must not
     /// burn real generation numbers, because those drive the stale-result drop logic.
-    private func prewarmEngineForCurrentField(rawContext: FocusedInputSnapshot) {
+    func prewarmEngineForCurrentField(rawContext: FocusedInputSnapshot) {
         let settings = settingsSnapshot
         let configuration = configuration
         let suggestionEngine = suggestionEngine
@@ -241,7 +241,8 @@ extension SuggestionCoordinator {
                     ? self.visualContextCoordinator.excerpt(for: prewarmContext)
                     : nil,
                 historyExamples: self.historyExamples(for: prewarmContext),
-                learnedVocabulary: self.learnedVocabulary(for: prewarmContext)
+                learnedVocabulary: self.learnedVocabulary(for: prewarmContext),
+                recentWindow: self.recentWindow(for: prewarmContext)
             ).request
             await suggestionEngine.prewarm(for: request)
         }

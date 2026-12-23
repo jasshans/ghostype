@@ -190,8 +190,8 @@ enum LlamaModelLoadingMode: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .mmapOnly: "mmap only"
-        case .mmapAndMlock: "mmap + mlock"
+        case .mmapOnly: "Let macOS decide"
+        case .mmapAndMlock: "Keep in memory"
         }
     }
 

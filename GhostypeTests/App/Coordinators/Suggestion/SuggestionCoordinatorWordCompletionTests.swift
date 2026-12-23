@@ -213,7 +213,15 @@ final class SuggestionCoordinatorWordCompletionTests: XCTestCase {
         XCTAssertFalse(rig.coordinator.acceptCurrentSuggestion())
     }
 
-    func testCorrectionTimeoutNeverReoffersOrRepeatsAnUnpublishedReplacement() async {
+    func testCorrectionTimeoutNeverReoffersOrRepeatsAnUnpublishedReplacement() async throws {
+        // The macOS spelling service can time out on a machine that has just started, and without its
+        // correction there is nothing to test here.
+        var attempts = 0
+        while CurrentWordSpellChecker().bestCorrection(for: "recieve") != "receive" {
+            attempts += 1
+            if attempts == 20 { throw XCTSkip("The macOS spelling service does not answer") }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
         // The stored automatic-fix setting is ignored: both runs offer the correction behind Tab.
         for automatic in [false, true] {
             let rig = makeCoordinatorRig(snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Please recieve "),
@@ -226,6 +234,8 @@ final class SuggestionCoordinatorWordCompletionTests: XCTestCase {
             // Keep AX frozen beyond its 400 ms publication ceiling. Neither manual nor automatic
             // correction may interpret this old word as permission to replace it a second time.
             try? await Task.sleep(nanoseconds: 500_000_000)
+            // On a busy machine the ceiling's own timer fires later than the sleep above.
+            await waitUntil { !rig.engine.requests.isEmpty }
             XCTAssertEqual(rig.inserter.replacements.count, 1)
             XCTAssertNil(rig.interactionState.activeSession)
             XCTAssertEqual(rig.engine.requests.map(\.prefixText), ["Please receive "])

@@ -79,7 +79,7 @@ extension SuggestionCoordinator {
                isFastModeEnabled: settingsSnapshot.isFastModeEnabled
            ) {
             visualContextCoordinator.startSessionIfNeeded(
-                for: focusedSnapshot, configuration: .forEngine(settingsSnapshot.selectedEngine)
+                for: focusedSnapshot, configuration: .forEngine(settingsSnapshot.selectedEngine, limits: configuration)
             )
         }
 
