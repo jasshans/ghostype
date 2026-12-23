@@ -16,9 +16,10 @@ nonisolated enum VisualContextExcerptSelector {
         lines: [OCRTextHygiene.OCRLine],
         fieldText: String,
         focusBounds: CGRect?,
-        maxCharacters: Int
+        maxCharacters: Int,
+        maxTokens: Int = .max
     ) -> String {
-        guard maxCharacters > 0 else { return "" }
+        guard maxCharacters > 0, maxTokens > 0 else { return "" }
         var seen = Set<String>()
         let candidates = lines.enumerated().compactMap { index, line -> Candidate? in
             let cleaned = OCRTextHygiene.clean(lines: [line], fieldText: fieldText, maxChars: maxCharacters)
@@ -40,15 +41,18 @@ nonisolated enum VisualContextExcerptSelector {
             return Candidate(index: index, text: text, score: score)
         }
         var remaining = maxCharacters
+        var remainingTokens = maxTokens
         var selected: [(Int, String)] = []
         for candidate in candidates.sorted(by: { $0.score == $1.score ? $0.index < $1.index : $0.score < $1.score }) {
             let index = candidate.index
             let text = candidate.text
             let separator = selected.isEmpty ? 0 : 1
-            guard remaining > separator else { break }
-            if text.count + separator <= remaining {
+            guard remaining > separator, remainingTokens > 0 else { break }
+            let tokens = TokenCountEstimator.estimate(text)
+            if text.count + separator <= remaining, tokens <= remainingTokens {
                 selected.append((index, text))
                 remaining -= text.count + separator
+                remainingTokens -= tokens
             } else if selected.isEmpty {
                 selected.append((index, String(text.prefix(remaining))))
                 remaining = 0

@@ -308,10 +308,11 @@ enum SuggestionRequestFactory {
         var cost = visualBudgetCost(of: shrunk)
         guard cost > 1200 else { return shrunk }
         let targetCount = max(1, Int(Double(shrunk.count) * 1200.0 / Double(cost)))
-        shrunk = String(shrunk.prefix(targetCount))
+        // From the end: the last lines are the newest messages.
+        shrunk = String(shrunk.suffix(targetCount))
         cost = visualBudgetCost(of: shrunk)
         while cost > 1200, !shrunk.isEmpty {
-            shrunk = String(shrunk.prefix(shrunk.count * 9 / 10))
+            shrunk = String(shrunk.suffix(shrunk.count * 9 / 10))
             cost = visualBudgetCost(of: shrunk)
         }
         return shrunk
