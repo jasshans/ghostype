@@ -35,7 +35,8 @@ You need:
   configure a local override (see Local Setup).
 - SwiftLint for local lint checks. CI installs it with Homebrew when needed.
 - XcodeGen if you need to change the project structure (targets, build settings, dependencies,
-  or scheme). Install it with `brew install xcodegen`. CI installs it the same way.
+  or scheme). Install it with `brew install xcodegen`. CI uses the version pinned in
+  `scripts/install_xcodegen.sh`.
 
 Apple Silicon is strongly recommended for local model-runtime work.
 

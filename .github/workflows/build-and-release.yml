@@ -97,11 +97,7 @@ jobs:
           xcode-version: latest-stable
 
       - name: Install XcodeGen
-        run: |
-          if ! command -v xcodegen >/dev/null; then
-            brew install xcodegen
-          fi
-          xcodegen --version
+        run: scripts/install_xcodegen.sh
 
       - name: Regenerate Xcode project
         run: xcodegen generate
