@@ -150,18 +150,25 @@ nonisolated private final class AppTextWalk {
     /// The element in the middle of the window, where the eyes are. A gap between paragraphs belongs to a
     /// large container, so a few more places are tried for one that holds text itself.
     private func middle(of frame: CGRect, in app: AXUIElement, window: AXUIElement) -> AXUIElement? {
+        let places = [(0.5, 0.5), (0.4, 0.45), (0.5, 0.6), (0.4, 0.35), (0.5, 0.7), (0.6, 0.4)]
         var fallback: AXUIElement?
-        for (across, down) in [(0.5, 0.5), (0.4, 0.45), (0.5, 0.6), (0.4, 0.35), (0.5, 0.7), (0.6, 0.4)] {
-            let position = CGPoint(x: frame.minX + frame.width * across, y: frame.minY + frame.height * down)
-            // Chrome guesses at first, often the list of all comments, and knows the paragraph a moment later.
-            for pause: UInt32 in [0, 20_000] {
-                usleep(pause)
-                var found: AXUIElement?
-                guard AXUIElementCopyElementAtPosition(app, Float(position.x), Float(position.y), &found) == .success, let found,
-                      element(kAXWindowAttribute, of: found).map({ CFEqual($0, window) }) == true else { break }
-                if attribute(kAXRoleAttribute, of: found) as? String == kAXStaticTextRole { return found }
-                fallback = fallback ?? found
+        // Chrome guesses at first, often the list of all comments, and knows the paragraph a moment later.
+        for pauses in [[0, 20_000], [40_000]] as [[UInt32]] {
+            for (across, down) in places {
+                let position = CGPoint(x: frame.minX + frame.width * across, y: frame.minY + frame.height * down)
+                for pause in pauses {
+                    usleep(pause)
+                    var found: AXUIElement?
+                    guard AXUIElementCopyElementAtPosition(app, Float(position.x), Float(position.y), &found) == .success, let found,
+                          element(kAXWindowAttribute, of: found).map({ CFEqual($0, window) }) == true else { break }
+                    let role = attribute(kAXRoleAttribute, of: found) as? String
+                    if role == kAXStaticTextRole { return found }
+                    fallback = fallback ?? found
+                    guard role == kAXGroupRole || role == kAXListRole || role == "AXWebArea" else { break }
+                }
             }
+            // The search must not use up the time to read.
+            deadline = max(deadline, ProcessInfo.processInfo.systemUptime + Self.pageTimeLimit / 2)
         }
         return fallback
     }

@@ -32,6 +32,9 @@ final class PictureTextReader: PictureTextReading {
         )
     }
 
+    // As in `RecentWindowMemory`: avoids the isolated-deinit back-deploy double-free.
+    nonisolated deinit {}
+
     func lines(of pictures: [CGRect], in window: AppWindowText, processIdentifier: pid_t) async throws -> [[OCRTextHygiene.OCRLine]] {
         guard !pictures.isEmpty, let image = try? await capture(processIdentifier, window.frame) else {
             try Task.checkCancellation()
