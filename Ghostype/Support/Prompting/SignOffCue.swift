@@ -33,9 +33,12 @@ enum SignOffCue {
     ]
 
     /// True when `prefix` ends in a valediction, so the caret (after its comma, or on the next
-    /// line) is where the writer signs.
+    /// line) is where the writer signs. Without that comma or line break it is still an ordinary
+    /// opening: "Thanks" on the way to "Thanks for the update", "Best" to "Best way forward".
     static func precedesSignature(_ prefix: String) -> Bool {
-        candidates(in: prefix).contains { valedictions.contains(normalized($0)) }
+        let ending = prefix.reversed().prefix { !$0.isLetter && !$0.isNumber }
+        guard ending.contains(where: { $0.isNewline || !$0.isWhitespace }) else { return false }
+        return candidates(in: prefix).contains { valedictions.contains(normalized($0)) }
     }
 
     /// The closing usually sits on its own line, which the prompt prefix keeps as typed
