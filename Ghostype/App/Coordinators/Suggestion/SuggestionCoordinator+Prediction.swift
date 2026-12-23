@@ -172,6 +172,7 @@ extension SuggestionCoordinator {
         let request = requestBuildResult.request
         latestRequestID = request.requestID
         latestRequestPrecedingText = request.context.precedingText
+        latestRequestPrompt = request.prompt
 
         state = .generating
         // The model needs tens to hundreds of milliseconds; the overlay uses that time to measure
@@ -374,6 +375,7 @@ extension SuggestionCoordinator {
         let request = requestBuildResult.request
         latestRequestID = request.requestID
         latestRequestPrecedingText = request.context.precedingText
+        latestRequestPrompt = request.prompt
 
         let workID = workController.replaceDebouncedWork(delayMilliseconds: 0) { [weak self] workID in
             guard let self else { return }

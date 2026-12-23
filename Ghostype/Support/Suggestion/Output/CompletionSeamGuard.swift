@@ -125,10 +125,10 @@ nonisolated enum CompletionSeamGuard {
     /// `repairsMissingSpace` is for engines that lose the space before a new word. A base model writes
     /// its own spaces, and there the repair cut `diss` + `apear` into two words.
     static func presentation(
-        precedingText: String, completion: String, isFinal: Bool, repairsMissingSpace: Bool = true,
+        precedingText: String, completion: String, isFinal: Bool, repairsMissingSpace: Bool = true, seenText: String = "",
         spellingAssessment: (String) -> SpellingAssessment
     ) -> PresentationDecision {
-        if let reason = contentSuppression(precedingText: precedingText, completion: completion) {
+        if let reason = contentSuppression(precedingText: precedingText, completion: completion, seenText: seenText) {
             return .suppress(reason)
         }
         guard !completion.isEmpty else { return .wait }
@@ -390,11 +390,11 @@ nonisolated enum CompletionSeamGuard {
     }
 
     /// Suppressions that depend only on the text, never on spelling: junk runs and invented numbers.
-    private static func contentSuppression(precedingText: String, completion: String) -> Verdict? {
+    private static func contentSuppression(precedingText: String, completion: String, seenText: String) -> Verdict? {
         if introducesJunkPunctuationRun(precedingText: precedingText, completion: completion) {
             return .junkPunctuationRun
         }
-        if introducesInventedNumber(precedingText: precedingText, completion: completion) {
+        if introducesInventedNumber(precedingText: precedingText, completion: completion, seenText: seenText) {
             return .inventedNumber
         }
         return nil
@@ -405,16 +405,16 @@ nonisolated enum CompletionSeamGuard {
     static let inventedNumberDigitThreshold = 7
 
     /// A model cannot know the writer's phone or account numbers. A long digit run in the completion
-    /// is suppressed unless the same digits already appear in what the writer typed; short numbers
+    /// is suppressed unless the same digits already appear in what the writer typed or has on screen; short numbers
     /// (years, times, prices) and numeric dates stay eligible. Runs that begin before the caret count as one number,
     /// so finishing "+44 7700" with "900 123" is judged as the whole run.
-    static func introducesInventedNumber(precedingText: String, completion: String) -> Bool {
+    static func introducesInventedNumber(precedingText: String, completion: String, seenText: String = "") -> Bool {
         let tailRun = trailingNumberRun(in: precedingText)
         let typedDigits = String(precedingText.filter(\.isASCIIDigit))
         for run in numberRuns(in: completion, carried: tailRun) {
             let digits = run.filter(\.isASCIIDigit)
             guard digits.count >= inventedNumberDigitThreshold else { continue }
-            if !typedDigits.contains(digits), !isDateOrAmount(run) { return true }
+            if !typedDigits.contains(digits), !isDateOrAmount(run), !seenText.filter(\.isASCIIDigit).contains(digits) { return true }
         }
         return false
     }
