@@ -29,7 +29,6 @@ enum SettingsItem: String, CaseIterable, Identifiable {
     case lightFocusChecks
     case hostTextCheckInterval
     case lightScreenReading
-    case learnAppAcceptance
     case showFollowingWords
     case inlineMacros
     case onboarding
@@ -139,7 +138,6 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .lightFocusChecks: return "Light Focus Checks"
         case .hostTextCheckInterval: return "Typing Check Interval"
         case .lightScreenReading: return "Lighter Screen Reading"
-        case .learnAppAcceptance: return "Learn From Your Apps"
         case .suggestWithinWords: return "Suggest while typing a word"
         case .showFollowingWords: return "Show following words"
         case .acceptPunctuation: return "Accept Punctuation With Word"
@@ -240,7 +238,6 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .lightFocusChecks: return "battery.75percent"
         case .hostTextCheckInterval: return "keyboard"
         case .lightScreenReading: return "text.viewfinder"
-        case .learnAppAcceptance: return "app.badge.checkmark"
         case .suggestWithinWords: return "text.cursor"
         case .showFollowingWords: return "text.word.spacing"
         case .acceptPunctuation: return "textformat.abc"
@@ -331,8 +328,7 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .developmentDebugOverlays: return .general
         #endif
         case .reuseContextBetweenKeystrokes, .rememberRecentFields, .adaptSpeedToMac, .shorterContext,
-             .lightFocusChecks, .hostTextCheckInterval, .lightScreenReading,
-             .learnAppAcceptance:
+             .lightFocusChecks, .hostTextCheckInterval, .lightScreenReading:
             return .speed
         case .enableGlobally, .useScreenContext, .openAtLogin, .includeClipboardContext, .includeAppContext,
              .allowMultiLine, .suggestWithinWords, .predictAheadWhileTyping, .showFollowingWords,
@@ -388,7 +384,6 @@ enum SettingsItem: String, CaseIterable, Identifiable {
         case .lightFocusChecks: return "Check the focused field quickly only while a suggestion shows."
         case .hostTextCheckInterval: return "Adjust how often Ghostype checks that your latest keystroke reached the app."
         case .lightScreenReading: return "Read on-screen text with the faster, lighter recognizer."
-        case .learnAppAcceptance: return "Suggest less eagerly in apps where you rarely accept."
         case .suggestWithinWords: return "Show new suggestions inside a word, or wait for a space or punctuation."
         case .showFollowingWords: return "Preview the following phrase, or reveal one word at a time as you type or accept."
         case .acceptPunctuation: return "Also accept trailing commas and periods with a word."
@@ -522,8 +517,6 @@ enum SettingsItem: String, CaseIterable, Identifiable {
             return ["typing", "keystroke", "milliseconds", "ms", "lag", "delay", "check", "polling", "cpu"]
         case .lightScreenReading:
             return ["screen", "ocr", "vision", "read", "battery", "cpu", "fast", "light", "context"]
-        case .learnAppAcceptance:
-            return ["app", "apps", "learn", "accept", "acceptance", "battery", "quiet", "per app"]
         case .personalDictionary:
             return ["dictionary", "names", "terms", "words", "vocabulary", "spelling", "personal", "jargon"]
         case .predictAheadWhileTyping:

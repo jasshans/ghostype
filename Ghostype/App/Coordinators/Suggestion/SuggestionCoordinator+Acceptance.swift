@@ -783,7 +783,6 @@ extension SuggestionCoordinator {
                 isSecure: session.baseContext.isSecure
             )
         }
-        AppAcceptanceLearning.recordAccepted(bundleIdentifier: focusModel.snapshot.bundleIdentifier, defaults: userDefaults)
     }
 
     /// Updates the global productivity counter from text accepted via Tab.
