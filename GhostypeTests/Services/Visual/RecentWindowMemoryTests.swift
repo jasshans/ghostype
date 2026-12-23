@@ -86,8 +86,8 @@ final class RecentWindowMemoryTests: XCTestCase {
             page.lines.append(.init(text: text, confidence: 1, boundingBox: CGRect(x: x, y: y, width: width, height: 0.02)))
         }
         add("Custom Feeds", x: 0.01, y: 0.5, width: 0.1)
-        for index in 0..<12 {
-            add("An older post number \(index) that somebody wrote about a very different topic on this site today", x: 0.2, y: 0.95 - Double(index) * 0.02, width: 0.5)
+        for index in 0..<24 {
+            add("An older post number \(index) that somebody wrote about a very different topic on this site today", x: 0.2, y: 0.95 - Double(index) * 0.015, width: 0.5)
         }
         add("Get 15 months of the unlimited plan for a much lower price. Your plan includes:", x: 0.2, y: 0.55, width: 0.5)
         add("40 connections", x: 0.22, y: 0.5, width: 0.1)
@@ -115,6 +115,27 @@ final class RecentWindowMemoryTests: XCTestCase {
         for _ in 0..<50 { await Task.yield() }
         XCTAssertEqual(
             memory.text(typingIn: field(902), screen: "Mihai wants to know your plans")?.body, "Do we meet on Friday evening?")
+    }
+
+    /// A post with a picture, and the chat left before it: the short comment under the post has the answer.
+    func test_aLongPostDoesNotTakeTheCommentUnderItAlong() async throws {
+        let post = String(repeating: "I have posted about this app before. ", count: 25)
+        let comment = "Bro just use Cutlass instead"
+        var page = window(lines: [post, comment])
+        page.pictures = [CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)]
+        let words = (1...12).map { "Setting number \($0) of the picture" }
+        let memory = RecentWindowMemory(reader: FakeReader(window: page), pictureReader: FakePictures(words: words)) { _, _ in true }
+        memory.activated(mail)
+        memory.activated(slack)
+        await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
+        let older = (1...40).map { "An older message number \($0) of this chat" }
+        memory.left(
+            GhostypeTestFixtures.focusedInputSnapshot(bundleIdentifier: "com.slack", processIdentifier: 902, precedingText: "", windowTitle: "Ana"),
+            screen: older.joined(separator: "\n"), written: "")
+        let text = try XCTUnwrap(memory.text(typingIn: field(902), screen: "Something else entirely"))
+        XCTAssertTrue(text.body.contains(comment))
+        XCTAssertTrue(text.body.hasSuffix("An older message number 40 of this chat"))
+        XCTAssertLessThanOrEqual(text.heading.count + 1 + text.body.count, RecentWindowMemory.maximumCharacters)
     }
 
     /// Losing focus for a moment in the app being typed in used to push out what was read elsewhere.

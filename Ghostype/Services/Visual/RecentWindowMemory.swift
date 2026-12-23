@@ -67,7 +67,7 @@ final class RecentWindowMemory: RecentWindowProviding {
     }
 
     static let lifetime = Duration.seconds(600)
-    static let maximumCharacters = 1200
+    static let maximumCharacters = 2000
     private static let maximumPictureCharacters = 400
     private static let maximumPlaces = 3
 
@@ -217,10 +217,14 @@ final class RecentWindowMemory: RecentWindowProviding {
         if shownField != field { (shownField, shown) = (field, [:]) }
         let parts = remembered.compactMap { visible($0, typingIn: field, screen: screen) }.suffix(2)
         guard let first = parts.first, let last = parts.last else { return nil }
-        let limit = Self.maximumCharacters / parts.count
-        let rest = parts.dropFirst().map { "\n" + Self.heading($0.app) + "\n" + Self.body(of: $0, limit: limit - 1) }.joined()
+        // Two places share the space, and one that needs less than half leaves the rest to the other.
+        let half = Self.maximumCharacters / 2
+        let isOnly = parts.count == 1
+        let body = Self.body(of: first, limit: isOnly ? 2 * half : max(half, 2 * half - Self.size(of: last)))
+        guard !isOnly else { return RecentWindowText(heading: Self.heading(first.app), body: body, keepsEnd: first.keepsEnd) }
+        let rest = Self.body(of: last, limit: max(half, 2 * half - Self.size(of: first)) - 1)
         return RecentWindowText(
-            heading: Self.heading(first.app), body: Self.body(of: first, limit: limit) + rest, keepsEnd: last.keepsEnd || parts.count > 1
+            heading: Self.heading(first.app), body: body + "\n" + Self.heading(last.app) + "\n" + rest, keepsEnd: true
         )
     }
 
@@ -300,11 +304,18 @@ final class RecentWindowMemory: RecentWindowProviding {
 
     private static func heading(_ app: App) -> String { "Seen just before in \(app.name):" }
 
+    private static func size(of window: Remembered) -> Int {
+        (window.lines.map(\.text) + window.pictures).reduce(heading(window.app).count + 1) { $0 + $1.count + 1 }
+    }
+
     private static func body(of window: Remembered, limit: Int) -> String {
         var remaining = limit - heading(window.app).count - window.pictures.reduce(0) { $0 + $1.count + 1 }
-        let kept = window.lines.indices.sorted { window.lines[$0].rank < window.lines[$1].rank }.prefix { index in
-            remaining -= window.lines[index].text.count + 1
-            return remaining >= 0
+        // A long post that does not fit must not take the short comment under it along.
+        let kept = window.lines.indices.sorted { window.lines[$0].rank < window.lines[$1].rank }.filter { index in
+            let length = window.lines[index].text.count + 1
+            guard length <= remaining else { return false }
+            remaining -= length
+            return true
         }.sorted().map { window.lines[$0].text }
         return (window.keepsEnd ? kept + window.pictures : window.pictures + kept).joined(separator: "\n")
     }
