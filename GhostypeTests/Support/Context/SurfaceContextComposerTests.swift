@@ -158,6 +158,28 @@ final class SurfaceContextComposerTests: XCTestCase {
         )
     }
 
+    /// A title is part of a writing session's identity, so a message arriving elsewhere must not change it.
+    func testUnreadCountersAndTheEditedMarkAreNotPartOfTheTitle() {
+        for (title, expected) in [
+            ("! general (Channel) - Acme - 2 new items - Slack", "general (Channel) - Acme - Slack"),
+            ("* Sam (DM) - Acme - 1 new item - Slack", "Sam (DM) - Acme - Slack"),
+            ("Inbox (1,234) - sam@example.com - Gmail", "Inbox - sam@example.com - Gmail"),
+            ("(3) WhatsApp", "WhatsApp"),
+            ("(12) Messaging | LinkedIn", "Messaging | LinkedIn"),
+            ("(99+) Chat | Sam | Microsoft Teams", "Chat | Sam | Microsoft Teams"),
+            ("• Discord | #general", "Discord | #general"),
+            ("Untitled — Edited", "Untitled")
+        ] {
+            XCTAssertEqual(SurfaceContextComposer.titleWithoutBadges(title), expected)
+        }
+    }
+
+    func testNumbersThatNameADocumentStayInTheTitle() {
+        for title in ["Report (2)", "Report (2).docx", "Q3 2026 - Budget", "3 new items to buy", "Sprint 12 - Board", "(2)", "* "] {
+            XCTAssertEqual(SurfaceContextComposer.titleWithoutBadges(title), title)
+        }
+    }
+
     func testBrowserWithoutOptionalFactsKeepsOnlyFormatAndApp() throws {
         let surface = try XCTUnwrap(compose(
             applicationName: "Safari", bundleIdentifier: "com.apple.Safari"
