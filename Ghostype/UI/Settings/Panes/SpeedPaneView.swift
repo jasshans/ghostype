@@ -16,7 +16,6 @@ struct SpeedPaneView: View {
     @AppStorage(SpeedSettings.lightScreenReadingKey) private var lightScreenReading = false
     @AppStorage(SpeedSettings.hostTextCheckIntervalKey)
     private var hostTextCheckInterval = SpeedSettings.defaultHostTextCheckIntervalMilliseconds
-    @AppStorage(AppAcceptanceLearning.enabledKey) private var learnAppAcceptance = true
     @AppStorage(SpeedSettings.screenCharactersKey) private var screenCharacters = SpeedSettings.defaultScreenCharacters
     @AppStorage(SuggestionSpeedStats.lastLatencyKey) private var lastLatencyMs = 0
     @AppStorage(SpeedSettings.promptTokensKey) private var promptTokens = SpeedSettings.promptTokensRange.upperBound
@@ -197,17 +196,6 @@ struct SpeedPaneView: View {
                     )
                 }
                 .settingsItem(.lightScreenReading)
-
-                Toggle(isOn: $learnAppAcceptance) {
-                    SettingsRowLabel(
-                        title: "Learn from your apps",
-                        description: "Ghostype counts where you accept suggestions. In apps where you've seen " +
-                            "\(AppAcceptanceLearning.minimumShown)+ suggestions and accepted almost none, it waits " +
-                            "for a slightly longer pause before suggesting, so it does less work you'd ignore.",
-                        systemImage: "app.badge.checkmark"
-                    )
-                }
-                .settingsItem(.learnAppAcceptance)
             }
         }
     }

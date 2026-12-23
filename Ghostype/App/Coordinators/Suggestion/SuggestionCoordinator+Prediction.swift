@@ -29,7 +29,6 @@ extension SuggestionCoordinator {
         // The debounce window adapts to how quickly the engine produces text: none when a warm
         // request shows its first text fast, calmer when the model is slow (fewer doomed
         // generations to cancel). The configured value is the fallback until a latency exists.
-        // The per-app acceptance delay stays on top: it is a learned preference, not a latency.
         let debounceMilliseconds = DebouncePolicy.milliseconds(
             lastGenerationLatencyMilliseconds:
                 lastLatencyByEngine[settingsSnapshot.selectedEngine],
@@ -37,8 +36,6 @@ extension SuggestionCoordinator {
                 typicalFirstTextLatency(engine: settingsSnapshot.selectedEngine),
             fallback: settingsSnapshot.debounceMilliseconds,
             engine: settingsSnapshot.selectedEngine
-        ) + AppAcceptanceLearning.extraDelayMilliseconds(
-            bundleIdentifier: focusModel.snapshot.bundleIdentifier, defaults: userDefaults
         )
         // The debounce clock starts at the keystroke, not here. The host-publish poll has already
         // consumed real wall time waiting for the host to publish the keystroke to AX, and that
@@ -1023,7 +1020,6 @@ extension SuggestionCoordinator {
         // One shown event per suggestion: this is the only place a fresh generation becomes
         // visible (re-presentations after partial accepts reuse the same session).
         qualityMetricsStore.recordShown(recoveringSuppression: result.suppressionReason)
-        AppAcceptanceLearning.recordShown(bundleIdentifier: liveContext.bundleIdentifier, defaults: userDefaults)
         let session = startCompletionSession(prediction: prediction, visibleText: visibleText,
             context: liveContext, latency: result.latency, isFinal: true, wordEndingOnly: wordEndingOnly,
             alternatives: result.alternatives)
