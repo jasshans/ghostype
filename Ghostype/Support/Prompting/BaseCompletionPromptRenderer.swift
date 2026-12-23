@@ -91,11 +91,12 @@ enum BaseCompletionPromptRenderer {
                 maxChars: maxScreenCharacters, truncation: .lastLines(label: screenLabel)
             ))
         }
-        // After the screen text: in a full prompt it is used more there (9 of 12 follow-ups in another chat,
+        // Above the screen text in priority: in a long chat it used to be cut first, and with it all the user had
+        // just read, to keep older messages. After the screen text: in a full prompt it is used more there (9 of 12 follow-ups in another chat,
         // 7 before the screen text, 1 without it), and a change re-reads less.
         sections += recentWindow.map { window in
             [PromptSection(
-                name: "recent-window", content: window.heading + "\n" + window.body, priority: 39, minChars: 0,
+                name: "recent-window", content: window.heading + "\n" + window.body, priority: 46, minChars: 0,
                 maxChars: RecentWindowMemory.maximumCharacters,
                 truncation: window.keepsEnd ? .lastLines(label: window.heading + "\n") : .wholeLines
             )]
