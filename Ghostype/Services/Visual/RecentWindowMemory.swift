@@ -183,7 +183,7 @@ final class RecentWindowMemory: RecentWindowProviding {
         var seen = Set<String>()
         var remaining = Self.maximumPictureCharacters
         return Array((lines ?? []).joined().map { PromptContextSanitizer.sanitize($0.text) }
-            .filter { $0.filter(\.isLetter).count >= 3 && seen.insert($0).inserted }
+            .filter { ($0.filter { $0.isLetter || $0.isNumber }.count >= 3 || Self.isPrice($0)) && seen.insert($0).inserted }
             .prefix {
                 remaining -= $0.count + 1
                 return remaining >= 0
@@ -309,9 +309,13 @@ final class RecentWindowMemory: RecentWindowProviding {
         return (window.keepsEnd ? kept + window.pictures : window.pictures + kept).joined(separator: "\n")
     }
 
-    /// Menus, names and buttons say nothing about the topic; a web or mail address does.
+    private static func isPrice(_ line: String) -> Bool {
+        line.contains(/\p{Sc}\s?\d|\d\s?(\p{Sc}|(lei|ron|eur|usd|gbp)\b)/.ignoresCase())
+    }
+
+    /// Menus, names and buttons say nothing about the topic; a price, a web or a mail address does.
     private static func isSentence(_ line: String) -> Bool {
-        line.split(separator: " ").count >= 4 || ["www.", "://", "@"].contains(where: line.contains)
+        line.split(separator: " ").count >= 4 || ["www.", "://", "@"].contains(where: line.contains) || isPrice(line)
     }
 
     /// Short, but more than a name or a time. For text read around a field, which has few menus.

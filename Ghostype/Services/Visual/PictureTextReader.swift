@@ -69,7 +69,7 @@ final class PictureTextReader: PictureTextReading {
         if let known = known.first(where: { $0.hash == hash }) { return known.lines }
         let lines: [OCRTextHygiene.OCRLine]
         do {
-            lines = try await extractor.extractText(from: picture).lines
+            lines = try await extractor.extractText(from: picture).lines.map { Self.withCents($0, in: picture) }
         } catch ScreenTextExtractionError.noRecognizedText {
             lines = []
         } catch {
@@ -78,6 +78,28 @@ final class PictureTextReader: PictureTextReading {
         }
         if let hash { known = Array((known + [(hash, lines)]).suffix(Self.cacheLimit)) }
         return lines
+    }
+
+    /// Shops print the cents small and raised, which is read as "$14999". The last digit then has nothing
+    /// in the lower part of the line, unlike the one of a real "$14999".
+    nonisolated private static func withCents(_ line: OCRTextHygiene.OCRLine, in picture: CGImage) -> OCRTextHygiene.OCRLine {
+        let text = line.text.trimmingCharacters(in: .whitespaces)
+        guard let box = line.boundingBox, text.wholeMatch(of: /\p{Sc}\s?\d{3,}/) != nil else { return line }
+        let width = box.width * CGFloat(picture.width), height = box.height * CGFloat(picture.height)
+        let left = box.minX * CGFloat(picture.width), top = (1 - box.maxY) * CGFloat(picture.height)
+        let digit = CGRect(
+            x: left + width * (1 - 1 / CGFloat(text.count)), y: top + height * 0.65,
+            width: width / CGFloat(text.count), height: height * 0.2
+        ).integral
+        guard let crop = picture.cropping(to: digit), let context = CGContext(
+            data: nil, width: crop.width, height: crop.height, bitsPerComponent: 8, bytesPerRow: crop.width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return line }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+        guard let data = context.data else { return line }
+        let pixels = UnsafeRawBufferPointer(start: data, count: crop.width * crop.height)
+        guard let darkest = pixels.min(), let brightest = pixels.max(), brightest - darkest < 60 else { return line }
+        return .init(text: "\(text.dropLast(2)).\(text.suffix(2))", confidence: line.confidence, boundingBox: box)
     }
 
     /// Its own pixels: a cropped `CGImage` still points into the whole screenshot, whose hash changes with every key.
