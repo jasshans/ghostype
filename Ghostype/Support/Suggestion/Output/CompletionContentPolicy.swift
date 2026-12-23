@@ -15,10 +15,10 @@ import Foundation
 ///   continuation. Measured live on a small base model mid-word: it happens on short
 ///   partial words with thin context.
 /// - Copying: the completion restarts the words the user just wrote (". Hi Sarah, thanks for s"
-///   right after "Hi Sarah, thanks for s") or starts a sentence of the text over. Copies of anything
-///   else pass: a document that repeats a paragraph elsewhere makes reproducing it the right
-///   prediction (measured live in a note holding the same paragraph twice, a whole-window rule threw
-///   away 168 of 179 completions).
+///   right after "Hi Sarah, thanks for s") or starts a sentence of the text over. Once a second
+///   sentence in a row follows the earlier text, the passage is being written out again and copying is
+///   right (measured live in a note holding the same paragraph twice, a rule without that exception
+///   threw away 168 of 179 completions).
 enum CompletionContentPolicy {
     enum Rejection: Equatable {
         case noWordContent
@@ -35,6 +35,8 @@ enum CompletionContentPolicy {
     static let copySearchWindow = 120
     /// Characters before the caret searched for a sentence the completion starts over.
     static let sentenceSearchWindow = 2000
+    /// Words of an earlier sentence that count as a copy when other words come first ("Yes, …").
+    static let embeddedCopyWords = 6
 
     /// Punctuation that closes or continues the previous word and never starts a new one.
     private static let closingPunctuation: Set<Character> = [",", ".", ";", ":", "!", "?", "…"]
@@ -124,8 +126,8 @@ enum CompletionContentPolicy {
     /// from its start. The rule above misses that: a suggestion is shorter than most sentences, so
     /// accepting word after word wrote the same sentence forever.
     ///
-    /// The sentence right before always counts. An older one counts only while the new sentence
-    /// has at most one word, and not when the text is already being written out a second time.
+    /// The one exception is a passage being written out a second time: the words before this sentence
+    /// already followed the earlier one. A third time in a row is a loop again.
     static func restartsSentence(
         _ completion: String, precedingText: String, minimumWords: Int = copiedRunWords
     ) -> Bool {
@@ -141,13 +143,14 @@ enum CompletionContentPolicy {
         }
         let typed = String(text[sentence...])
         let copy = contentWords(typed + completion)
-        guard copy.count >= minimumWords else { return false }
         let all = earlier + copy
-        let lead = earlier.suffix(copiedRunWords)
         return starts.contains { start in
-            guard zip(copy, all[start...]).allSatisfy({ $0 == $1 }) else { return false }
-            let isRetyped = start >= copiedRunWords && lead.elementsEqual(earlier[..<start].suffix(copiedRunWords))
-            return start == starts.last || (contentWords(typed).count < 2 && !isRetyped)
+            if copy.count > embeddedCopyWords, (1...copy.count - embeddedCopyWords).contains(where: { offset in
+                zip(copy[offset...], all[start...]).allSatisfy { $0 == $1 }
+            }) { return true }
+            guard copy.count >= minimumWords, zip(copy, all[start...]).allSatisfy({ $0 == $1 }) else { return false }
+            let retyped = zip(earlier.reversed(), earlier[..<start].reversed()).prefix { $0 == $1 }.count
+            return retyped < copiedRunWords || retyped >= earlier.count - start
         }
     }
 
@@ -159,7 +162,11 @@ enum CompletionContentPolicy {
 
     private static func endsSentence(in text: String, at index: String.Index) -> Bool {
         let character = text[index]
-        return character.isNewline || "!?:;…".contains(character) || character.isCJKSentenceTerminator
+        if "-–".contains(character) {
+            // " - " joins two clauses; "4-7" and "well-known" do not.
+            return index > text.startIndex && text[text.index(before: index)].isWhitespace
+        }
+        return character.isNewline || "!?:;…—".contains(character) || character.isCJKSentenceTerminator
             || (character == "." && SentenceBoundaryClassifier.isTerminalPeriod(in: text, at: index))
     }
 
