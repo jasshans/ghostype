@@ -2,10 +2,10 @@ import AppKit
 import Foundation
 
 /// File overview:
-/// Remembers the text of the window or chat the user just left, for the first words typed in the next
-/// one: reading an email, then answering about it in Slack, or moving on to another chat there. The words
-/// inside pictures count too, also of one opened large and closed again. Kept in memory only, for the
-/// last two apps, for ten minutes.
+/// Remembers what the user was just looking at, for the first words typed somewhere else: an email, then
+/// an answer about it in Slack; a web page, then a chat in the next tab. The words inside pictures count
+/// too, also of one opened large and closed again. Kept in memory only, for the last three windows, sites
+/// or chats, for ten minutes.
 ///
 /// Never remembered: password managers and their sites, private browser windows, terminals and code
 /// editors (their built-in terminals print secrets too), Ghostype itself, and any app or site where
@@ -32,55 +32,72 @@ final class RecentWindowMemory: RecentWindowProviding {
         var isBrowser = false
     }
 
+    /// One app, or one site in a browser.
+    private struct Place: Hashable {
+        let processIdentifier: Int32
+        let host: String?
+    }
+
+    private struct Line {
+        let text: String
+        /// Lowest is kept first when space is short.
+        let rank: Double
+    }
+
     private struct Remembered {
         let app: App
         let urls: [String]
-        /// A chat keeps its newest lines, a page its first.
+        /// A chat: its last lines matter most.
         let keepsEnd: Bool
-        let sentences: [String]
+        /// Handed over by the field that was left, so a later look at the window does not replace it.
+        var isConversation = false
+        var lines: [Line]
         let expires: ContinuousClock.Instant
         var pictures: [String] = []
         var picturesExpire: ContinuousClock.Instant?
+
+        var place: Place {
+            Place(processIdentifier: app.processIdentifier, host: urls.first.flatMap { URLComponents(string: $0)?.host })
+        }
     }
 
     private struct Shown {
-        let field: FocusedInputSessionIdentity
-        let sentences: Bool
+        let lines: Bool
         let pictures: Bool
     }
 
     static let lifetime = Duration.seconds(600)
     static let maximumCharacters = 1200
     private static let maximumPictureCharacters = 400
+    private static let maximumPlaces = 3
 
     private let reader: any AppTextReading
     private let pictureReader: (any PictureTextReading)?
     /// Whether a text field has focus. Then its own screen reading covers the window.
     var isTyping: () -> Bool = { false }
-    /// How long a click gets to open something, such as a picture.
-    private let clickSettle: Duration
     /// The user's own rules: the switch, pause, disabled apps and disabled sites.
     private let isAllowed: (_ bundleIdentifier: String?, _ urls: [String]) -> Bool
     /// Keeps counting while the Mac sleeps, unlike a plain task sleep on older systems.
     private let now: () -> ContinuousClock.Instant
     private var current: App?
-    /// Newest last, one per app.
-    private var remembered: [Remembered] = [] { didSet { shown = nil } }
+    /// Newest last, one per place.
+    private var remembered: [Remembered] = [] { didSet { shown = [:] } }
     /// Decided once per field: the text must not come and go in the prompt while the screen changes.
-    private var shown: Shown?
+    private var shown: [Place: Shown] = [:]
+    private var shownField: FocusedInputSessionIdentity?
     private var readTask: Task<Void, Never>?
-    private var clickTask: Task<Void, Never>?
+    private var lookTask: Task<Void, Never>?
+    private var watchTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var observer: NSObjectProtocol?
 
     init(
         reader: any AppTextReading, pictureReader: (any PictureTextReading)? = nil,
-        clickSettle: Duration = .seconds(1), now: @escaping () -> ContinuousClock.Instant = { .now },
+        now: @escaping () -> ContinuousClock.Instant = { .now },
         isAllowed: @escaping (_ bundleIdentifier: String?, _ urls: [String]) -> Bool
     ) {
         self.reader = reader
         self.pictureReader = pictureReader
-        self.clickSettle = clickSettle
         self.now = now
         self.isAllowed = isAllowed
     }
@@ -93,6 +110,15 @@ final class RecentWindowMemory: RecentWindowProviding {
         ) { [weak self] notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             MainActor.assumeIsolated { self?.activated(Self.app(app)) }
+        }
+        // A pause of a second after scrolling or clicking: the user is looking at something.
+        watchTask = Task { [weak self] in
+            while (try? await Task.sleep(for: .seconds(1))) != nil {
+                let quiet = [CGEventType.scrollWheel, .leftMouseUp]
+                    .map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+                guard let self else { return }
+                if (1..<2).contains(quiet) { self.looked() }
+            }
         }
     }
 
@@ -107,20 +133,17 @@ final class RecentWindowMemory: RecentWindowProviding {
         }
     }
 
-    /// A click may have opened a picture, which no text field's screen reading will see. Only its words
-    /// are taken: the chat behind it, or one just left, is remembered on its own.
-    func clicked() {
-        clickTask?.cancel()
-        guard pictureReader != nil, let app = current else { return }
-        clickTask = Task { [weak self, clickSettle] in
-            do { try await Task.sleep(for: clickSettle) } catch { return }
-            guard let self, self.current == app, !self.isTyping(), let read = await self.read(app),
-                  !Task.isCancelled, !read.pictures.isEmpty else { return }
-            guard var known = self.remembered.first(where: { $0.app == app && self.now() < $0.expires }) else {
-                return self.remember(read)
-            }
-            (known.pictures, known.picturesExpire) = (read.pictures, read.picturesExpire)
-            self.remember(known)
+    /// The user stopped to look at the front window. With a text field in use, its own screen reading sees it.
+    func looked() {
+        guard !isTyping(), let app = current else { return }
+        lookTask?.cancel()
+        lookTask = Task { [weak self] in
+            guard let self, let read = await self.read(app), !Task.isCancelled, self.current == app, !self.isTyping() else { return }
+            guard var chat = self.remembered.first(where: { $0.place == read.place && $0.isConversation && self.now() < $0.expires })
+            else { return self.remember(read) }
+            guard !read.pictures.isEmpty else { return }
+            (chat.pictures, chat.picturesExpire) = (read.pictures, read.picturesExpire)
+            self.remember(chat)
         }
     }
 
@@ -128,11 +151,28 @@ final class RecentWindowMemory: RecentWindowProviding {
         guard mayRead(app, urls: []), let window = await reader.readWindow(processIdentifier: app.processIdentifier),
               mayRead(app, urls: window.urls), !PrivateWindowDetector.isPrivate(window, app: app) else { return nil }
         let expires = now() + Self.lifetime
-        return Remembered(
-            app: app, urls: window.urls, keepsEnd: window.endsAtField,
-            sentences: Self.unique(window.lines.map(\.text), where: Self.isSentence), expires: expires,
+        let read = Remembered(
+            app: app, urls: window.urls, keepsEnd: window.endsAtField, lines: Self.lines(of: window), expires: expires,
             pictures: await pictures(in: window, of: app), picturesExpire: expires
         )
+        return read.lines.isEmpty && read.pictures.isEmpty ? nil : read
+    }
+
+    /// A page is read around its middle, where the eyes are; a chat from its newest message up.
+    private static func lines(of window: AppWindowText) -> [Line] {
+        // Short lines are facts in a list ("40 connections") when they stand under or over running text,
+        // and menus or names anywhere else.
+        let paragraphs = window.lines.filter { $0.text.count >= 60 }.compactMap(\.boundingBox)
+        var seen = Set<String>()
+        return window.lines.enumerated().compactMap { index, line in
+            let text = PromptContextSanitizer.sanitize(line.text)
+            let box = line.boundingBox
+            let isInText = box.map { box in paragraphs.contains { $0.minX <= box.minX + 0.01 && box.maxX <= $0.maxX + 0.01 } } ?? false
+            guard isSentence(text) || isInText && text.contains(" ") && text.filter(\.isLetter).count >= 2,
+                  seen.insert(text).inserted else { return nil }
+            guard !window.endsAtField else { return Line(text: text, rank: -Double(index)) }
+            return Line(text: text, rank: box.map { abs($0.midY - 0.5) + (isInText || paragraphs.isEmpty ? 0 : 1) } ?? Double(index))
+        }
     }
 
     /// A window that publishes next to nothing, such as an image viewer, counts as one picture.
@@ -140,11 +180,14 @@ final class RecentWindowMemory: RecentWindowProviding {
         var areas = window.pictures.sorted { $0.width * $0.height > $1.width * $1.height }
         if areas.isEmpty, window.lines.reduce(0, { $0 + $1.text.count }) < 200 { areas = [CGRect(x: 0, y: 0, width: 1, height: 1)] }
         let lines = try? await pictureReader?.lines(of: areas, in: window, processIdentifier: app.processIdentifier)
+        var seen = Set<String>()
         var remaining = Self.maximumPictureCharacters
-        return Array(Self.unique((lines ?? []).joined().map(\.text)) { $0.filter(\.isLetter).count >= 3 }.prefix {
-            remaining -= $0.count + 1
-            return remaining >= 0
-        })
+        return Array((lines ?? []).joined().map { PromptContextSanitizer.sanitize($0.text) }
+            .filter { $0.filter(\.isLetter).count >= 3 && seen.insert($0).inserted }
+            .prefix {
+                remaining -= $0.count + 1
+                return remaining >= 0
+            })
     }
 
     /// The user moved on to another chat, perhaps in the same app, where the old one can no longer be read.
@@ -156,46 +199,50 @@ final class RecentWindowMemory: RecentWindowProviding {
         let urls = field.focusedURLString.map { [$0] } ?? []
         var lines = screen.components(separatedBy: .newlines)
         if !written.isEmpty, !Self.isShown(written, on: screen) { lines += written.components(separatedBy: .newlines) }
-        let window = AppWindowText(
-            title: field.windowTitle, urls: urls, lines: lines.map { .init(text: $0, confidence: 1) }, frame: .zero, endsAtField: true
-        )
+        let window = AppWindowText(title: field.windowTitle, urls: urls, lines: [], frame: .zero)
         // Without its address a web page cannot be held against the sites that are off.
         guard !field.isSecure, !field.isIntegratedTerminal, !(app.isBrowser && urls.isEmpty),
               mayRead(app, urls: urls), !PrivateWindowDetector.isPrivate(window, app: app) else { return }
+        var seen = Set<String>()
+        let kept = lines.map { PromptContextSanitizer.sanitize($0) }
+            .filter { (Self.isSentence($0) || Self.isPhrase($0)) && seen.insert($0).inserted }
+        guard !kept.isEmpty else { return }
         remember(Remembered(
-            app: app, urls: urls, keepsEnd: true, sentences: Self.unique(lines) { Self.isSentence($0) || Self.isPhrase($0) },
-            expires: now() + Self.lifetime
+            app: app, urls: urls, keepsEnd: true, isConversation: true,
+            lines: kept.enumerated().map { Line(text: $1, rank: -Double($0)) }, expires: now() + Self.lifetime
         ))
     }
 
     func text(typingIn field: FocusedInputSessionIdentity, screen: String?) -> RecentWindowText? {
-        let parts = remembered.compactMap { entry -> Remembered? in
-            var entry = entry
-            guard isAllowed(entry.app.bundleIdentifier, entry.urls) else { return nil }
-            if entry.picturesExpire.map({ now() >= $0 }) ?? true { entry.pictures = [] }
-            var sentences = now() < entry.expires ? entry.sentences : []
-            if entry.app.processIdentifier == field.processIdentifier {
-                // The same app may still show this very chat, and only the screen text can tell.
-                if shown?.field != field {
-                    guard let screen else { return nil }
-                    shown = Shown(
-                        field: field, sentences: Self.isShown(entry.sentences.joined(separator: "\n"), on: screen),
-                        pictures: Self.isShown(entry.pictures.joined(separator: "\n"), on: screen)
-                    )
-                }
-                if shown?.sentences == true { sentences = [] }
-                if shown?.pictures == true { entry.pictures = [] }
-            }
-            guard !sentences.isEmpty || !entry.pictures.isEmpty else { return nil }
-            return Remembered(app: entry.app, urls: entry.urls, keepsEnd: entry.keepsEnd, sentences: sentences,
-                              expires: entry.expires, pictures: entry.pictures)
-        }
+        if shownField != field { (shownField, shown) = (field, [:]) }
+        let parts = remembered.compactMap { visible($0, typingIn: field, screen: screen) }.suffix(2)
         guard let first = parts.first, let last = parts.last else { return nil }
         let limit = Self.maximumCharacters / parts.count
         let rest = parts.dropFirst().map { "\n" + Self.heading($0.app) + "\n" + Self.body(of: $0, limit: limit - 1) }.joined()
         return RecentWindowText(
             heading: Self.heading(first.app), body: Self.body(of: first, limit: limit) + rest, keepsEnd: last.keepsEnd || parts.count > 1
         )
+    }
+
+    /// What is left of `place` once expired text and text that is on screen anyway are taken out.
+    private func visible(_ place: Remembered, typingIn field: FocusedInputSessionIdentity, screen: String?) -> Remembered? {
+        guard isAllowed(place.app.bundleIdentifier, place.urls) else { return nil }
+        var rest = place
+        if now() >= place.expires { rest.lines = [] }
+        if place.picturesExpire.map({ now() >= $0 }) ?? true { rest.pictures = [] }
+        if place.app.processIdentifier == field.processIdentifier {
+            // The same app may still show this very chat, and only the screen text can tell.
+            if shown[place.place] == nil {
+                guard let screen else { return nil }
+                shown[place.place] = Shown(
+                    lines: Self.isShown(place.lines.map(\.text).joined(separator: "\n"), on: screen),
+                    pictures: Self.isShown(place.pictures.joined(separator: "\n"), on: screen)
+                )
+            }
+            if shown[place.place]?.lines == true { rest.lines = [] }
+            if shown[place.place]?.pictures == true { rest.pictures = [] }
+        }
+        return rest.lines.isEmpty && rest.pictures.isEmpty ? nil : rest
     }
 
     /// Whether at least half of the sentences of `text` are also in `screen`.
@@ -230,10 +277,10 @@ final class RecentWindowMemory: RecentWindowProviding {
 
     private func remember(_ window: Remembered) {
         var window = window
-        let old = remembered.first { $0.app.processIdentifier == window.app.processIdentifier }
+        let old = remembered.first { $0.place == window.place }
         // Closing a picture must not lose its words before they are used.
         if window.pictures.isEmpty, let old { (window.pictures, window.picturesExpire) = (old.pictures, old.picturesExpire) }
-        remembered = remembered.filter { $0.app.processIdentifier != window.app.processIdentifier }.suffix(1) + [window]
+        remembered = remembered.filter { $0.place != window.place }.suffix(Self.maximumPlaces - 1) + [window]
         scheduleExpiry()
     }
 
@@ -255,16 +302,11 @@ final class RecentWindowMemory: RecentWindowProviding {
 
     private static func body(of window: Remembered, limit: Int) -> String {
         var remaining = limit - heading(window.app).count - window.pictures.reduce(0) { $0 + $1.count + 1 }
-        let kept = (window.keepsEnd ? window.sentences.reversed() : window.sentences).prefix { sentence in
-            remaining -= sentence.count + 1
+        let kept = window.lines.indices.sorted { window.lines[$0].rank < window.lines[$1].rank }.prefix { index in
+            remaining -= window.lines[index].text.count + 1
             return remaining >= 0
-        }
-        return (window.keepsEnd ? kept.reversed() + window.pictures : window.pictures + kept).joined(separator: "\n")
-    }
-
-    private static func unique(_ lines: [String], where isUseful: (String) -> Bool) -> [String] {
-        var seen = Set<String>()
-        return lines.map { PromptContextSanitizer.sanitize($0) }.filter { isUseful($0) && seen.insert($0).inserted }
+        }.sorted().map { window.lines[$0].text }
+        return (window.keepsEnd ? kept + window.pictures : window.pictures + kept).joined(separator: "\n")
     }
 
     /// Menus, names and buttons say nothing about the topic; a web or mail address does.

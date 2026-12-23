@@ -64,18 +64,57 @@ final class RecentWindowMemoryTests: XCTestCase {
         var viewer = window(lines: ["Ana found this one for the trip"])
         viewer.pictures = [CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)]
         let memory = RecentWindowMemory(
-            reader: FakeReader(window: viewer), pictureReader: FakePictures(words: ["Foldable Charger"]), clickSettle: .zero
+            reader: FakeReader(window: viewer), pictureReader: FakePictures(words: ["Foldable Charger"])
         ) { _, _ in true }
         memory.activated(mail)
         var isTyping = true
         memory.isTyping = { isTyping }
-        memory.clicked()
+        memory.looked()
         for _ in 0..<50 { await Task.yield() }
         XCTAssertNil(memory.text(typingIn: field(902), screen: nil), "a focused field's own reading covers the window")
         isTyping = false
-        memory.clicked()
+        memory.looked()
         await waitUntil { memory.text(typingIn: field(902), screen: nil) != nil }
         XCTAssertEqual(memory.text(typingIn: field(901), screen: "Ana found this one for the trip")?.body, "Foldable Charger")
+    }
+
+    /// A feed with a list in the middle: its short facts count, the menu beside it does not, and the top of
+    /// a long page is not what the user was reading.
+    func test_carriesTheShortFactsInTheMiddleOfAPage() async throws {
+        var page = window(title: "Deals - Google Chrome", urls: ["https://deals.example/"], lines: [])
+        func add(_ text: String, x: Double, y: Double, width: Double) {
+            page.lines.append(.init(text: text, confidence: 1, boundingBox: CGRect(x: x, y: y, width: width, height: 0.02)))
+        }
+        add("Custom Feeds", x: 0.01, y: 0.5, width: 0.1)
+        for index in 0..<12 {
+            add("An older post number \(index) that somebody wrote about a very different topic on this site today", x: 0.2, y: 0.95 - Double(index) * 0.02, width: 0.5)
+        }
+        add("Get 15 months of the unlimited plan for a much lower price. Your plan includes:", x: 0.2, y: 0.55, width: 0.5)
+        add("40 connections", x: 0.22, y: 0.5, width: 0.1)
+        add("Share", x: 0.3, y: 0.45, width: 0.05)
+        let chrome = RecentWindowMemory.App(processIdentifier: 901, bundleIdentifier: "com.google.Chrome", name: "Google Chrome", isBrowser: true)
+        let memory = RecentWindowMemory(reader: FakeReader(window: page)) { _, _ in true }
+        memory.activated(chrome)
+        memory.looked()
+        // Another tab of the same browser counts as another place.
+        await waitUntil { memory.text(typingIn: field(901), screen: "Do you have a question?") != nil }
+        let body = try XCTUnwrap(memory.text(typingIn: field(901), screen: "Do you have a question?")?.body)
+        XCTAssertTrue(body.hasSuffix("Your plan includes:\n40 connections"))
+        XCTAssertFalse(body.contains("Custom Feeds"))
+        XCTAssertFalse(body.contains("post number 0 "))
+    }
+
+    /// A look at the next chat of the same app must not replace what was handed over from the last one.
+    func test_aLookAtTheWindowKeepsTheChatJustLeft() async {
+        let memory = RecentWindowMemory(reader: FakeReader(window: window(lines: ["Mihai wants to know your plans"]))) { _, _ in true }
+        memory.activated(slack)
+        memory.left(
+            GhostypeTestFixtures.focusedInputSnapshot(bundleIdentifier: "com.slack", processIdentifier: 902, precedingText: "", windowTitle: "Ana"),
+            screen: "Do we meet on Friday evening?", written: "")
+        memory.looked()
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(
+            memory.text(typingIn: field(902), screen: "Mihai wants to know your plans")?.body, "Do we meet on Friday evening?")
     }
 
     /// Losing focus for a moment in the app being typed in used to push out what was read elsewhere.
