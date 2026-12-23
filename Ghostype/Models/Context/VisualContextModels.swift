@@ -45,7 +45,7 @@ nonisolated struct VisualContextConfiguration: Equatable, Sendable {
     static func forEngine(_ engine: SuggestionEngineKind, limits: SuggestionConfiguration) -> Self {
         var result = forEngine(engine)
         let label = BaseCompletionPromptRenderer.screenLabel
-        // 0 turns the section off when the prompt is built; the capture itself stays valid.
+        // 0 turns the text off when the request is built; the capture itself stays valid.
         if engine != .openAICompatible, limits.maxScreenCharacters > label.count {
             result.maxSummaryCharacters = min(result.maxSummaryCharacters, limits.maxScreenCharacters - label.count)
         }

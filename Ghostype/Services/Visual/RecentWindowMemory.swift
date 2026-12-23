@@ -6,12 +6,20 @@ import Foundation
 /// one: reading an email, then answering about it in Slack. Kept in memory only, one window at a
 /// time, for ten minutes.
 ///
-/// Never remembered: password managers, private browser windows, terminals, Ghostype itself, and any
-/// app or site where Ghostype is turned off. The rules run before the text is stored.
+/// Never remembered: password managers and their sites, private browser windows, terminals and code
+/// editors (their built-in terminals print secrets too), Ghostype itself, and any app or site where
+/// Ghostype is turned off. The rules run before the text is stored.
+nonisolated struct RecentWindowText: Equatable, Sendable {
+    let heading: String
+    let body: String
+    /// A chat: when space is short its last lines stay, not its first.
+    let keepsEnd: Bool
+}
+
 @MainActor
 protocol RecentWindowProviding: AnyObject {
-    /// The remembered window as one prompt section, or nothing when it is the app being typed in.
-    func section(typingIn processIdentifier: Int32) -> [String]
+    /// The remembered window, or nil when there is none or it is the app being typed in.
+    func text(typingIn processIdentifier: Int32) -> RecentWindowText?
 }
 
 @MainActor
@@ -26,23 +34,30 @@ final class RecentWindowMemory: RecentWindowProviding {
     private struct Remembered {
         let app: App
         let urls: [String]
-        let text: String
+        let text: RecentWindowText
+        let expires: ContinuousClock.Instant
     }
 
-    static let lifetimeSeconds: UInt64 = 600
+    static let lifetime = Duration.seconds(600)
     static let maximumCharacters = 1200
 
     private let reader: any AppTextReading
     /// The user's own rules: the switch, pause, disabled apps and disabled sites.
     private let isAllowed: (_ bundleIdentifier: String?, _ urls: [String]) -> Bool
+    /// Keeps counting while the Mac sleeps, unlike a plain task sleep on older systems.
+    private let now: () -> ContinuousClock.Instant
     private var current: App?
     private var remembered: Remembered?
     private var readTask: Task<Void, Never>?
     private var expiryTask: Task<Void, Never>?
     private var observer: NSObjectProtocol?
 
-    init(reader: any AppTextReading, isAllowed: @escaping (_ bundleIdentifier: String?, _ urls: [String]) -> Bool) {
+    init(
+        reader: any AppTextReading, now: @escaping () -> ContinuousClock.Instant = { .now },
+        isAllowed: @escaping (_ bundleIdentifier: String?, _ urls: [String]) -> Bool
+    ) {
         self.reader = reader
+        self.now = now
         self.isAllowed = isAllowed
     }
 
@@ -67,35 +82,49 @@ final class RecentWindowMemory: RecentWindowProviding {
             guard !Task.isCancelled, let self, let window, self.mayRead(left, urls: window.urls),
                   !PrivateWindowDetector.isPrivate(window, app: left),
                   let text = Self.text(from: window, app: left) else { return }
-            self.remember(Remembered(app: left, urls: window.urls, text: text))
+            self.remember(Remembered(app: left, urls: window.urls, text: text, expires: self.now() + Self.lifetime))
         }
     }
 
-    func section(typingIn processIdentifier: Int32) -> [String] {
-        guard let remembered, remembered.app.processIdentifier != processIdentifier,
-              isAllowed(remembered.app.bundleIdentifier, remembered.urls) else { return [] }
-        return [remembered.text]
+    func text(typingIn processIdentifier: Int32) -> RecentWindowText? {
+        guard let remembered, now() < remembered.expires, remembered.app.processIdentifier != processIdentifier,
+              isAllowed(remembered.app.bundleIdentifier, remembered.urls) else { return nil }
+        return remembered.text
     }
 
     private func mayRead(_ app: App, urls: [String]) -> Bool {
         app.processIdentifier != ProcessInfo.processInfo.processIdentifier
-            && !SecureFieldDetector.isPasswordManager(app.bundleIdentifier)
-            && !TerminalAppDetector.isTerminal(bundleIdentifier: app.bundleIdentifier)
+            // Reading Calendar's tree closes its open event editor (see `CalendarAccessibilityCapturePolicy`).
+            && app.bundleIdentifier != CalendarAccessibilityCapturePolicy.calendarBundleIdentifier
+            && !Self.showsSecrets(bundleIdentifier: app.bundleIdentifier, urls: urls)
             && isAllowed(app.bundleIdentifier, urls)
+    }
+
+    private static func showsSecrets(bundleIdentifier: String?, urls: [String]) -> Bool {
+        let bundle = bundleIdentifier?.lowercased() ?? ""
+        let editors = AppSurfaceClassifier.codeEditorBundlePrefixes + ["com.vscodium", "com.todesktop."]
+        let vaults = SecureFieldDetector.passwordManagerMarkers + ["pass.proton.me", "passwords.google.com", "password-manager"]
+        return SecureFieldDetector.isPasswordManager(bundleIdentifier)
+            || TerminalAppDetector.isTerminal(bundleIdentifier: bundleIdentifier)
+            || editors.contains(where: bundle.hasPrefix)
+            || urls.contains { url in
+                let host = URLComponents(string: url)?.host?.lowercased() ?? ""
+                return vaults.contains(where: host.contains)
+            }
     }
 
     private func remember(_ window: Remembered) {
         remembered = window
         expiryTask?.cancel()
         expiryTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: Self.lifetimeSeconds * 1_000_000_000) } catch { return }
+            do { try await Task.sleep(for: Self.lifetime, clock: .continuous) } catch { return }
             self?.remembered = nil
         }
     }
 
     /// Sentences only: menus, names and buttons say nothing about the topic. A chat keeps its newest
     /// lines, a page its first.
-    private static func text(from window: AppWindowText, app: App) -> String? {
+    private static func text(from window: AppWindowText, app: App) -> RecentWindowText? {
         var seen = Set<String>()
         let sentences = window.lines.map { PromptContextSanitizer.sanitize($0.text) }
             .filter { $0.split(separator: " ").count >= 4 && seen.insert($0).inserted }
@@ -106,7 +135,8 @@ final class RecentWindowMemory: RecentWindowProviding {
             return remaining >= 0
         }
         guard !kept.isEmpty else { return nil }
-        return ([heading] + (window.endsAtField ? kept.reversed() : Array(kept))).joined(separator: "\n")
+        let body = (window.endsAtField ? kept.reversed() : Array(kept)).joined(separator: "\n")
+        return RecentWindowText(heading: heading, body: body, keepsEnd: window.endsAtField)
     }
 
     private static func app(_ application: NSRunningApplication) -> App {
@@ -124,12 +154,13 @@ final class RecentWindowMemory: RecentWindowProviding {
 /// Whether a window title marks a private browsing window. Broad on purpose, like
 /// `SecureFieldDetector`: a page about privacy is merely not remembered.
 nonisolated enum PrivateWindowDetector {
-    private static let words = ["incognito", "inkognito", "inprivate", "private browsing", "privat", "privé", "privad"]
+    private static let words = ["incognito", "inkognito", "inprivate", "private browsing", "privat", "privé", "privad", "anonim"]
 
     /// Browsers that put the mode after their own name in the title, whatever the language.
     private static let nameSuffixBrowsers = ["com.google.chrome", "com.microsoft.edgemac", "org.chromium."]
-    /// Browsers that spell the mode out in the user's language, and the languages `words` covers.
-    private static let translatedBrowsers = ["com.apple.safari", "org.mozilla.", "com.brave.browser"]
+    /// Browsers that spell the mode out in the system's language, and the languages `words` covers.
+    /// Firefox is left out: its language is its own, so a missing word there proves nothing.
+    private static let translatedBrowsers = ["com.apple.safari", "com.brave.browser"]
     private static let languages: Set<String> = ["en", "de", "fr", "es", "it", "pt", "ro", "nl"]
 
     static func isPrivate(
@@ -153,11 +184,11 @@ nonisolated enum PrivateWindowDetector {
 
 extension SuggestionSettingsSnapshot {
     /// The user's rules for reading a window they are not typing in: the same switches that turn off
-    /// suggestions and screen context. A network engine never gets screen text, so nothing is read for it.
+    /// suggestions and screen context. Only the Open Source engine uses the text, so nothing is read for the others.
     func allowsRememberingWindow(
         bundleIdentifier: String?, urls: [String], disabledDomains: Set<String> = PerDomainDisableSettings.disabledDomains()
     ) -> Bool {
-        isGloballyEnabled && !isTemporarilyPaused && !isFastModeEnabled && selectedEngine != .openAICompatible
+        isGloballyEnabled && !isTemporarilyPaused && !isFastModeEnabled && selectedEngine == .llamaOpenSource
             && !disabledAppBundleIdentifiers.contains(bundleIdentifier ?? "")
             && !urls.contains {
                 BrowserDomain.isHostDisabled(BrowserDomain.host(fromURLString: $0), disabledDomains: disabledDomains)

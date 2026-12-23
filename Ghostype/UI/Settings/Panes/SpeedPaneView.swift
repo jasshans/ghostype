@@ -81,7 +81,7 @@ struct SpeedPaneView: View {
                     title: "Reuse context between keystrokes",
                     description: "The model remembers the text it has read and only reads your new letters, instead of " +
                         "starting over on every key. Matters most in long documents.",
-                    tradeoff: "No downside. Turn it off only to compare.",
+                    tradeoff: "In very long drafts the model may read a little less of what you wrote earlier.",
                     systemImage: "arrow.triangle.2.circlepath"
                 )
             }
@@ -100,7 +100,7 @@ struct SpeedPaneView: View {
         } header: {
             Text("Faster suggestions")
         } footer: {
-            note("These change when a suggestion arrives, not what it says.")
+            note("These are about when a suggestion arrives. Remember recent fields applies to Open Source models only.")
         }
     }
 
@@ -141,8 +141,9 @@ struct SpeedPaneView: View {
                 SettingsRowLabel(
                     title: "Remember the window you just left",
                     description: "Read an email, switch to Slack, and suggestions can still use the email. Kept in memory " +
-                        "for ten minutes, never saved. Skips password managers, private browser windows (and browsers that " +
-                        "do not mark them, such as Arc), terminals, and apps where Ghostype is off.",
+                        "for ten minutes, never saved. Skips password managers, private browser windows, browsers that do " +
+                        "not mark those clearly (such as Firefox and Arc), terminals, code editors, and apps where " +
+                        "Ghostype is off.",
                     tradeoff: "Used only when there is room left in the prompt.",
                     systemImage: "macwindow.on.rectangle"
                 )
@@ -163,8 +164,8 @@ struct SpeedPaneView: View {
             Toggle(isOn: $shortContext) {
                 SettingsRowLabel(
                     title: "Shorter context",
-                    description: "Reads only the last \(SpeedSettings.shortPrefixCharacters) characters or so of your own " +
-                        "draft, about a paragraph.",
+                    description: "Reads at most the last \(SpeedSettings.shortPrefixCharacters) characters of your own draft, " +
+                        "about a paragraph.",
                     tradeoff: autoTune
                         ? "Adapt speed is choosing this for you."
                         : "Quicker in long drafts, but suggestions may miss what you wrote earlier.",
@@ -176,7 +177,8 @@ struct SpeedPaneView: View {
         } header: {
             Text("How much the model reads")
         } footer: {
-            note("Screen text and the window you just left are used by on-device models only and never leave your Mac.")
+            note("Screen text and the window you just left never leave your Mac. Prompt size, the window you just left " +
+                "and Shorter context apply to Open Source models only.")
         }
     }
 

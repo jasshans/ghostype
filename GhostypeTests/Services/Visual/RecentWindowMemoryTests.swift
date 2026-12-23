@@ -11,20 +11,43 @@ final class RecentWindowMemoryTests: XCTestCase {
         let memory = RecentWindowMemory(reader: FakeReader(window: window())) { _, _ in true }
         memory.activated(mail)
         memory.activated(slack)
-        await waitUntil { !memory.section(typingIn: 902).isEmpty }
-        XCTAssertEqual(memory.section(typingIn: 902), ["Seen just before in Mail:\nThe offsite moves to Thursday morning."])
-        XCTAssertEqual(memory.section(typingIn: 901), [], "the window being typed in is already on screen")
+        await waitUntil { memory.text(typingIn: 902) != nil }
+        XCTAssertEqual(memory.text(typingIn: 902), RecentWindowText(
+            heading: "Seen just before in Mail:", body: "The offsite moves to Thursday morning.", keepsEnd: false
+        ))
+        XCTAssertNil(memory.text(typingIn: 901), "the window being typed in is already on screen")
     }
 
-    func test_chatKeepsItsNewestLines() async {
+    func test_chatKeepsItsNewestLines() async throws {
         let lines = (1...100).map { "This is message number \($0)" }
         let memory = RecentWindowMemory(reader: FakeReader(window: window(lines: lines, endsAtField: true))) { _, _ in true }
         memory.activated(mail)
         memory.activated(slack)
-        await waitUntil { !memory.section(typingIn: 902).isEmpty }
-        let text = memory.section(typingIn: 902).first ?? ""
-        XCTAssertTrue(text.hasSuffix("This is message number 100"))
-        XCTAssertLessThanOrEqual(text.count, RecentWindowMemory.maximumCharacters)
+        await waitUntil { memory.text(typingIn: 902) != nil }
+        let text = try XCTUnwrap(memory.text(typingIn: 902))
+        XCTAssertTrue(text.body.hasSuffix("This is message number 100"))
+        XCTAssertLessThanOrEqual(text.heading.count + 1 + text.body.count, RecentWindowMemory.maximumCharacters)
+
+        // A prompt too small for all of it also keeps the newest message.
+        let prompt = BaseCompletionPromptRenderer.prompt(
+            prefixText: "Sounds good, see you ", applicationName: "Slack", userName: nil, trailingText: "",
+            customRules: [], extendedContext: nil, languageInstruction: nil, clipboardContext: nil,
+            visualContextSummary: nil, recentWindow: text, tokenBudget: 150
+        )
+        XCTAssertTrue(prompt.contains("Seen just before in Mail:"))
+        XCTAssertTrue(prompt.contains("This is message number 100"))
+        XCTAssertFalse(prompt.contains("This is message number 70\n"))
+    }
+
+    /// The limit counts time the Mac spent asleep, and does not depend on a timer firing.
+    func test_forgetsAfterTenMinutes() async {
+        var now = ContinuousClock.now
+        let memory = RecentWindowMemory(reader: FakeReader(window: window()), now: { now }, isAllowed: { _, _ in true })
+        memory.activated(mail)
+        memory.activated(slack)
+        await waitUntil { memory.text(typingIn: 902) != nil }
+        now += .seconds(601)
+        XCTAssertNil(memory.text(typingIn: 902))
     }
 
     func test_neverRemembersProtectedWindows() async {
@@ -35,6 +58,9 @@ final class RecentWindowMemoryTests: XCTestCase {
         let cases: [(name: String, app: RecentWindowMemory.App, window: AppWindowText, site: String?)] = [
             ("password manager", vault, window(), nil),
             ("terminal", .init(processIdentifier: 904, bundleIdentifier: "com.apple.Terminal", name: "Terminal"), window(), nil),
+            ("Calendar", .init(processIdentifier: 906, bundleIdentifier: "com.apple.iCal", name: "Calendar"), window(), nil),
+            ("code editor", .init(processIdentifier: 907, bundleIdentifier: "com.microsoft.VSCode", name: "Code"), window(), nil),
+            ("password manager site", mail, window(urls: ["https://vault.bitwarden.com/#/vault"]), nil),
             ("private window", mail, window(title: "Bank - Mail (Anonym)"), nil),
             ("Safari private window", mail, window(title: "Start Page, Private Browsing"), nil),
             ("browser that does not mark private windows", arc, window(), nil),
@@ -47,7 +73,7 @@ final class RecentWindowMemoryTests: XCTestCase {
             memory.activated(testCase.app)
             memory.activated(slack)
             for _ in 0..<20 { await Task.yield() }
-            XCTAssertEqual(memory.section(typingIn: 902), [], testCase.name)
+            XCTAssertNil(memory.text(typingIn: 902), testCase.name)
         }
     }
 
@@ -59,6 +85,8 @@ final class RecentWindowMemoryTests: XCTestCase {
         XCTAssertTrue(PrivateWindowDetector.isPrivate(window(title: "Report - Google Chrome (シークレット)"), app: chrome, language: "ja-JP"))
         XCTAssertFalse(PrivateWindowDetector.isPrivate(window(title: "Report"), app: safari, language: "en-GB"))
         XCTAssertTrue(PrivateWindowDetector.isPrivate(window(title: "Report"), app: safari, language: "ja-JP"))
+        let firefox = RecentWindowMemory.App(processIdentifier: 3, bundleIdentifier: "org.mozilla.firefox", name: "Firefox", isBrowser: true)
+        XCTAssertTrue(PrivateWindowDetector.isPrivate(window(title: "Report"), app: firefox, language: "en-GB"))
     }
 
     func test_followsTheUsersOwnRules() {
@@ -68,8 +96,10 @@ final class RecentWindowMemoryTests: XCTestCase {
         XCTAssertFalse(settings.allowsRememberingWindow(
             bundleIdentifier: "com.slack", urls: ["https://example.com/a"], disabledDomains: ["example.com"]
         ))
-        let network = GhostypeTestFixtures.settingsSnapshot(selectedEngine: .openAICompatible)
-        XCTAssertFalse(network.allowsRememberingWindow(bundleIdentifier: "com.slack", urls: [], disabledDomains: []))
+        for engine in [SuggestionEngineKind.openAICompatible, .appleIntelligence] {
+            let other = GhostypeTestFixtures.settingsSnapshot(selectedEngine: engine)
+            XCTAssertFalse(other.allowsRememberingWindow(bundleIdentifier: "com.slack", urls: [], disabledDomains: []))
+        }
     }
 
     private func window(

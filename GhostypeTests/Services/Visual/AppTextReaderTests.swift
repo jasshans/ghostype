@@ -25,6 +25,10 @@ final class AppTextReaderTests: XCTestCase {
         XCTAssertEqual(AppTextFragment.lines(from: [fragment], window: window).map(\.text), ["Line 5", "Line 6", "Line 7", "Line 8"])
         let long = AppTextFragment.lines(from: [piece(String(repeating: "word ", count: 100), x: 0, y: 0, width: 500)], window: window)
         XCTAssertTrue(long.count > 1 && long.allSatisfy { $0.text.count <= 200 })
+        // A one-line file of a megabyte: used to take minutes, and held up every later read.
+        let started = ProcessInfo.processInfo.systemUptime
+        XCTAssertFalse(AppTextFragment.lines(from: [piece(String(repeating: "x", count: 1_000_000), x: 0, y: 0, width: 500)], window: window).isEmpty)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 5)
     }
 
     func test_generatorUsesAppTextAndFallsBackToAScreenshot() async throws {
@@ -50,6 +54,27 @@ final class AppTextReaderTests: XCTestCase {
         }
     }
 
+    /// A busy app keeps the last excerpt once instead of swapping to a screenshot and back. Text from
+    /// the app also keeps words that only look like recognition errors.
+    func test_busyAppKeepsTheLastExcerptOnce() async throws {
+        let reader = SequenceReader()
+        let generator = ScreenshotContextGenerator(
+            screenshotService: NoScreenshot(), appTextReader: reader, readsAppText: { true }
+        )
+        let field = GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Sure, I will look at")
+        reader.window = AppWindowText(title: "Chat", urls: [], lines: (1...4).map {
+            .init(text: "Can you check the k8s rollout for the Lisbon launch today? (\($0))", confidence: 1,
+                  boundingBox: CGRect(x: 0, y: 0.5, width: 1, height: 0.05))
+        }, frame: window)
+        let first = try await generator.generateContext(for: field, configuration: .local)
+        XCTAssertTrue(first.text.contains("k8s"))
+        reader.window = nil
+        let held = try await generator.generateContext(for: field, configuration: .local)
+        XCTAssertEqual(held.text, first.text)
+        let third = try? await generator.generateContext(for: field, configuration: .local)
+        XCTAssertNil(third, "the second miss takes the screenshot, which this test refuses")
+    }
+
     func test_readsThisProcessesOwnWindow() async throws {
         let host = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         host.isReleasedWhenClosed = false
@@ -61,24 +86,36 @@ final class AppTextReaderTests: XCTestCase {
         secret.stringValue = "hunter2"
         let draft = NSTextView(frame: CGRect(x: 20, y: 20, width: 450, height: 60))
         draft.string = "My own draft"
-        [label, secret, draft].forEach(content.addSubview)
+        let covered = NSTextField(labelWithString: "Inbox row behind the floating composer")
+        covered.frame = CGRect(x: 40, y: 40, width: 300, height: 20)
+        [covered, label, secret, draft].forEach(content.addSubview)
         host.contentView = content
         host.makeKeyAndOrderFront(nil)
         host.makeFirstResponder(draft)
         defer { host.close() }
 
-        guard let read = await AppTextReader().readAroundFocus(processIdentifier: ProcessInfo.processInfo.processIdentifier),
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let offMain = await AppTextReader().readAroundFocus(processIdentifier: pid)
+        XCTAssertNil(offMain, "AppKit views may not be read off the main thread")
+        guard let read = AppTextReader.walk(pid, aroundFocus: true),
               read.title == "Reader test" else { throw XCTSkip("Self-process AX is unavailable in this environment") }
         let text = read.lines.map(\.text).joined(separator: "\n")
         XCTAssertTrue(text.contains("The newest message sits right above the composer"))
         XCTAssertFalse(text.contains("hunter2"))
         XCTAssertFalse(text.contains("My own draft"))
+        XCTAssertFalse(text.contains("behind the floating composer"))
     }
 
     private func piece(_ text: String, x: CGFloat, y: CGFloat, width: CGFloat) -> AppTextFragment {
         let frame = CGRect(x: x, y: y + 0, width: width, height: 20)
         return AppTextFragment(text: text, frame: frame, visible: frame)
     }
+}
+
+private final class SequenceReader: AppTextReading, @unchecked Sendable {
+    var window: AppWindowText?
+    func readAroundFocus(processIdentifier: pid_t) async -> AppWindowText? { window }
+    func readWindow(processIdentifier: pid_t) async -> AppWindowText? { window }
 }
 
 private struct NoScreenshot: WindowScreenshotCapturing {

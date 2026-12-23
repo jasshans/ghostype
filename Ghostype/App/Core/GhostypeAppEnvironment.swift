@@ -317,7 +317,8 @@ final class GhostypeAppEnvironment {
         )
 
         let recentWindowMemory = Self.makeRecentWindowMemory(
-            suggestionSettings: suggestionSettings, permissionManager: permissionManager, isTestHost: isTestHost
+            suggestionSettings: suggestionSettings, permissionManager: permissionManager,
+            lowPowerModeMonitor: lowPowerModeMonitor, isTestHost: isTestHost
         )
 
         let interactionState = SuggestionInteractionState()
@@ -512,11 +513,14 @@ final class GhostypeAppEnvironment {
     /// Separate from `init()` for SwiftLint's complexity cap. A Mac without Screen Recording gets no
     /// screen text, so no other window is read there either.
     private static func makeRecentWindowMemory(
-        suggestionSettings: SuggestionSettingsModel, permissionManager: PermissionManager, isTestHost: Bool
+        suggestionSettings: SuggestionSettingsModel, permissionManager: PermissionManager,
+        lowPowerModeMonitor: LowPowerModeMonitor, isTestHost: Bool
     ) -> RecentWindowMemory {
         let memory = RecentWindowMemory(reader: AppTextReader()) { [weak suggestionSettings, weak permissionManager] bundle, urls in
-            SpeedSettings.isRecentWindowEnabled(.standard) && permissionManager?.screenRecordingGranted == true
-                && suggestionSettings?.snapshot.allowsRememberingWindow(bundleIdentifier: bundle, urls: urls) == true
+            guard let settings = suggestionSettings?.snapshot, permissionManager?.screenRecordingGranted == true,
+                  SpeedSettings.isRecentWindowEnabled(.standard) else { return false }
+            let isOffToSavePower = settings.isLowPowerModeAutoDisableEnabled && lowPowerModeMonitor.isLowPowerModeEnabled
+            return !isOffToSavePower && settings.allowsRememberingWindow(bundleIdentifier: bundle, urls: urls)
         }
         // Tests must not read the windows of the Mac they run on.
         if !isTestHost { memory.start() }

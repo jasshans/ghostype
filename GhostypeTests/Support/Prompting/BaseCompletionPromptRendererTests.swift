@@ -273,6 +273,21 @@ final class BaseCompletionPromptRendererTests: XCTestCase {
         XCTAssertEqual(prompt, "Notes the writer keeps in mind: \(notes)\n\nabc")
     }
 
+    /// The few tokens left after the larger sections used to go to a label with nothing behind it.
+    func test_tightBudgetNeverLeavesABareLabel() {
+        let clip = "the final offsite agenda with the room numbers and the train times for everyone"
+        for noteWords in 20...90 {
+            let prompt = BaseCompletionPromptRenderer.prompt(
+                prefixText: "See you ", applicationName: "Slack", userName: nil,
+                extendedContext: String(repeating: "note ", count: noteWords), clipboardContext: clip,
+                visualContextSummary: String(repeating: "A message about the offsite.\n", count: 60), tokenBudget: 300
+            )
+            if let section = prompt.components(separatedBy: "\n\n").first(where: { $0.hasPrefix("On") }) {
+                XCTAssertGreaterThanOrEqual(section.count, 55, "\(noteWords) words of notes: \(section)")
+            }
+        }
+    }
+
     /// A long host and title can exceed the surface section's 240-character ceiling. Metadata must
     /// yield to the caret prefix under both a tight and a normal total budget.
     func test_surfaceSectionStaysBoundedWithoutChangingCaretWhitespace() {

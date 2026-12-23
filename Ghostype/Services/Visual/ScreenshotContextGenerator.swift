@@ -41,11 +41,19 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         case ocrFallback = "ocr_fallback"
     }
 
+    private struct AppTextExcerpt {
+        let identity: FocusedInputIdentity
+        let excerpt: VisualContextExcerpt
+        var wasHeld = false
+    }
+
     private let screenshotService: any WindowScreenshotCapturing
     private let textExtractor: (any ScreenTextExtracting)?
     private let configuration: VisualContextConfiguration
     private let appTextReader: (any AppTextReading)?
     private let readsAppText: () -> Bool
+    /// The last excerpt read from an app, for a busy moment in the same field (see `heldAppText`).
+    private var lastAppText: AppTextExcerpt?
 
     /// Recent OCR extractions keyed by a pixel hash of the captured crop outside the focused field,
     /// so refocusing a window whose content has not changed, or typing into a field while the rest
@@ -160,18 +168,35 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         let started = ProcessInfo.processInfo.systemUptime
         let window = await appTextReader.readAroundFocus(processIdentifier: context.processIdentifier)
         try Task.checkCancellation()
-        guard let window else { return nil }
+        if window?.isComplete != true, let held = heldAppText(for: context) { return held }
+        guard var window else { return nil }
+        // The draft reaches the prompt on its own, so it is neither context nor a sign of a good read.
+        if let field = WindowScreenshotService.fieldRegion(of: context, in: window.frame) {
+            window.lines = field.excluding(window.lines)
+        }
         let focusBounds = WindowScreenshotService.focusBounds(of: context, in: window.frame)
         guard window.isUsable(focusBounds: focusBounds) else { return nil }
         let text = try await selectedText(
-            from: window.lines, context: context, focusBounds: focusBounds, configuration: configuration
+            from: window.lines, context: context, focusBounds: focusBounds, configuration: configuration, isRecognized: false
         )
         guard hasMeaningfulSignal(text, configuration: configuration) else { return nil }
         GhostypeLogger.app.debug(
             "Visual context ready source=\(ContextSource.appText.rawValue) chars=\(text.count)",
             metadata: ["read_ms": .stringConvertible(Int((ProcessInfo.processInfo.systemUptime - started) * 1000))]
         )
-        return VisualContextExcerpt(text: text)
+        let excerpt = VisualContextExcerpt(text: text)
+        lastAppText = AppTextExcerpt(identity: context.identity, excerpt: excerpt)
+        return excerpt
+    }
+
+    /// The previous excerpt, once, when the app was too busy to answer in time. A screenshot of the same
+    /// screen breaks its lines elsewhere, which would count as a new screen and restart the context
+    /// twice. Only with a draft long enough to tell two chats apart, as in `SuggestionCoordinator`.
+    private func heldAppText(for context: FocusedInputSnapshot) -> VisualContextExcerpt? {
+        guard let last = lastAppText, !last.wasHeld, last.identity == context.identity,
+              context.precedingText.count >= 12 else { return nil }
+        lastAppText?.wasHeld = true
+        return last.excerpt
     }
 
     /// Hygiene, normalization, bounding, and the meaningful-signal gate, shared by the fresh and
@@ -226,7 +251,8 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
         from lines: [OCRTextHygiene.OCRLine],
         context: FocusedInputSnapshot,
         focusBounds: CGRect?,
-        configuration: VisualContextConfiguration
+        configuration: VisualContextConfiguration,
+        isRecognized: Bool = true
     ) async throws -> String {
         // Filter OCR corruption (garbled / symbol-noise / digit-substituted lines) and strip any
         // line that merely echoes the user's own field text, then sanitize for prompt-injection
@@ -238,7 +264,8 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
                 fieldText: context.precedingText + " " + context.trailingText,
                 focusBounds: focusBounds,
                 maxCharacters: configuration.maxSummaryCharacters,
-                maxTokens: configuration.maxSummaryTokens
+                maxTokens: configuration.maxSummaryTokens,
+                isRecognized: isRecognized
             ) : OCRTextHygiene.clean(
                 lines: lines,
                 fieldText: context.precedingText + " " + context.trailingText,

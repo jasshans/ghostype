@@ -129,16 +129,8 @@ struct WindowScreenshotService: WindowScreenshotCapturing {
 
         let image = try await captureImage(filter: filter, configuration: configuration)
         try Task.checkCancellation()
-        let caret = convertBetweenAppKitAndCG(rect: context.caretRect)
         let focusBounds = Self.focusBounds(of: context, in: sourceRect)
-        // The element's own frame, not the widened `inputFrameRect`: widening reaches neighbouring
-        // labels and buttons that are screen context, not the user's text.
-        let fieldRegion = context.elementFrameRect.flatMap {
-            FocusedFieldScreenRegion(
-                fieldFrame: convertBetweenAppKitAndCG(rect: $0), caretFrame: caret, captureRect: sourceRect,
-                fieldTextIsComplete: !context.precedingTextMayBeTruncated && !context.trailingTextMayBeTruncated
-            )
-        }
+        let fieldRegion = Self.fieldRegion(of: context, in: sourceRect)
         return CapturedWindowScreenshot(
             image: image,
             windowTitle: matchingWindow.title,
@@ -159,6 +151,21 @@ struct WindowScreenshotService: WindowScreenshotCapturing {
             width: field.width / area.width,
             height: caret.height / area.height
         )
+    }
+
+    /// Where the field itself lies in `area`, given as for `focusBounds`. The element's own frame, not
+    /// the widened `inputFrameRect`: widening reaches neighbouring labels and buttons that are screen
+    /// context, not the user's text.
+    static func fieldRegion(of context: FocusedInputSnapshot, in area: CGRect) -> FocusedFieldScreenRegion? {
+        let height = NSScreen.primaryDisplayHeight
+        return context.elementFrameRect.flatMap {
+            FocusedFieldScreenRegion(
+                fieldFrame: DisplayCoordinateConverter.flipped($0, primaryDisplayHeight: height),
+                caretFrame: DisplayCoordinateConverter.flipped(context.caretRect, primaryDisplayHeight: height),
+                captureRect: area,
+                fieldTextIsComplete: !context.precedingTextMayBeTruncated && !context.trailingTextMayBeTruncated
+            )
+        }
     }
 
     /// The process's normal-layer on-screen window numbers, front-most first. ScreenCaptureKit's

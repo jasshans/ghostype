@@ -1605,11 +1605,21 @@ extension SuggestionCoordinator {
             if case .supported = snapshot.capability, let context = snapshot.context,
                context.identity == identity, context.precedingText.allSatisfy(\.isWhitespace),
                currentDisabledReason(focusSnapshot: snapshot) == nil {
-                prewarmEngineForCurrentField(rawContext: context)
+                preloadEmptyField(context)
             }
             return
         }
 
         schedulePrediction()
+    }
+
+    /// Once when the field is entered, then at most every 30 seconds: beside an answer that is still
+    /// being written the screen text changes every few seconds, and each load costs a second of GPU.
+    private func preloadEmptyField(_ context: FocusedInputSnapshot) {
+        let session = "\(context.focusChangeSequence)|\(context.elementIdentifier)"
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = emptyFieldPreload, last.session == session, now - last.uptime < 30 { return }
+        emptyFieldPreload = (session, now)
+        prewarmEngineForCurrentField(rawContext: context)
     }
 }

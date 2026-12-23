@@ -46,7 +46,7 @@ enum BaseCompletionPromptRenderer {
         surfaceContext: SurfaceContext? = nil,
         historyExamples: [String] = [],
         learnedVocabulary: [String] = [],
-        recentWindow: String? = nil,
+        recentWindow: RecentWindowText? = nil,
         usesCompactSurfaceContext: Bool = false,
         contextBudget: Int = defaultContextBudget,
         maxScreenCharacters: Int = 4000,
@@ -80,10 +80,11 @@ enum BaseCompletionPromptRenderer {
             sections.append(Self.contextSection("notes", "Notes the writer keeps in mind: \(notes)", priority: 40, maxChars: 1300))
         }
         // Fixed for the field session, and the first to go when space is short.
-        sections += Self.nonEmpty(recentWindow).map { text in
+        sections += recentWindow.map { window in
             [PromptSection(
-                name: "recent-window", content: text, priority: 33, minChars: 0,
-                maxChars: RecentWindowMemory.maximumCharacters, truncation: .wholeLines
+                name: "recent-window", content: window.heading + "\n" + window.body, priority: 33, minChars: 0,
+                maxChars: RecentWindowMemory.maximumCharacters,
+                truncation: window.keepsEnd ? .lastLines(label: window.heading + "\n") : .wholeLines
             )]
         } ?? []
         // Sections are ordered from least to most volatile so a change invalidates as little of the
@@ -192,7 +193,7 @@ enum BaseCompletionPromptRenderer {
             lines.append(tone)
         }
         guard !lines.isEmpty else { return nil }
-        return contextSection("surface", lines.joined(separator: " "), priority: 70, maxChars: 240)
+        return contextSection("surface", lines.joined(separator: " "), priority: 70, maxChars: 240, minChars: 0)
     }
 
     /// The user's own earlier sentences, quoted. A base model conditions strongly on nearby text in
@@ -270,9 +271,14 @@ enum BaseCompletionPromptRenderer {
         _ name: String,
         _ content: String,
         priority: Int,
-        maxChars: Int
+        maxChars: Int,
+        // Less than this is a label with a word or two behind it, which only confuses the model.
+        minChars: Int = 60
     ) -> PromptSection {
-        PromptSection(name: name, content: content, priority: priority, minChars: 0, maxChars: maxChars, truncation: .preserveStart)
+        PromptSection(
+            name: name, content: content, priority: priority, minChars: min(content.count, minChars), maxChars: maxChars,
+            truncation: .preserveStart
+        )
     }
 
     /// "Written by <name>." when the caret follows a valediction (see `SignOffCue`), nil otherwise.

@@ -151,6 +151,27 @@ final class SuggestionConversationIsolationTests: XCTestCase {
         await waitUntil { !rig.engine.prewarmedRequests.isEmpty }
         XCTAssertTrue(rig.engine.prewarmedRequests[0].prompt.contains("Are you coming on Friday?"))
         XCTAssertTrue(rig.engine.requests.isEmpty)
+
+        // An answer still being written beside it changes the screen every few seconds.
+        rig.visualContext.excerptValue = "Are you coming on Friday? We leave at"
+        rig.visualContext.onStateChange?(.ready, "Are you coming on Friday? We leave at")
+        rig.visualContext.onInjectedContextReady?(rig.focusProvider.snapshot.context!.identity)
+        rig.visualContext.onInjectedContextReady?(rig.focusProvider.snapshot.context!.identity)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(rig.engine.prewarmedRequests.count, 1)
+    }
+
+    /// Loading a changed prompt stops the running answer, and its first words would count as all of it.
+    func test_changedScreenTextDoesNotInterruptASuggestionStillBeingWritten() async {
+        let rig = makeCoordinatorRig(snapshot: GhostypeTestFixtures.focusedInputSnapshot(precedingText: "Thanks for the update, I will"))
+        defer { rig.coordinator.stop() }
+        rig.coordinator.schedulePrediction()
+        await waitUntil { rig.coordinator.overlayState.isVisible }
+        rig.coordinator.state = .generating
+        rig.visualContext.onInjectedContextReady?(rig.focusProvider.snapshot.context!.identity)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(rig.coordinator.overlayState.isVisible)
+        XCTAssertTrue(rig.engine.prewarmedRequests.isEmpty)
     }
 
     private func publish(_ snapshot: FocusedInputSnapshot, in rig: CoordinatorRig) {

@@ -14,11 +14,13 @@ nonisolated struct AppWindowText: Sendable {
     /// The addresses of the web pages in the window, for the per-site rules.
     let urls: [String]
     /// Reading order; boxes are unit coordinates with the origin at the bottom left, like Vision's.
-    let lines: [OCRTextHygiene.OCRLine]
+    var lines: [OCRTextHygiene.OCRLine]
     /// The window in display points with a top-left origin.
     let frame: CGRect
     /// The field in use sits in the lower half, as in a chat, so the last lines are the newest.
     var endsAtField = false
+    /// False when time ran out first, so text may be missing.
+    var isComplete = true
 
     /// Enough text in the field's own column. A sidebar alone means the app does not publish the part
     /// the user is writing in, and a screenshot would show more.
@@ -51,13 +53,16 @@ nonisolated struct AppTextReader: AppTextReading {
     }
 
     private func read(_ pid: pid_t, aroundFocus: Bool) async -> AppWindowText? {
-        guard pid > 0 else { return nil }
+        // Within one process macOS answers on the calling thread, and AppKit views allow only the main one.
+        guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         return await withCheckedContinuation { continuation in
-            Self.queue.async {
-                let walk = AppTextWalk()
-                continuation.resume(returning: walk.run(pid: pid, aroundFocus: aroundFocus))
-            }
+            Self.queue.async { continuation.resume(returning: Self.walk(pid, aroundFocus: aroundFocus)) }
         }
+    }
+
+    /// The read itself, on the caller's thread. Tests use it on their own window, from the main thread.
+    static func walk(_ pid: pid_t, aroundFocus: Bool) -> AppWindowText? {
+        AppTextWalk().run(pid: pid, aroundFocus: aroundFocus)
     }
 }
 
@@ -112,23 +117,32 @@ nonisolated private final class AppTextWalk {
             lines: AppTextFragment.lines(from: fragments, window: frame), frame: frame,
             endsAtField: focused.flatMap(node).map { field in
                 [kAXTextAreaRole, kAXTextFieldRole].contains(field.role) && (field.frame?.minY ?? 0) > frame.midY
-            } ?? false
+            } ?? false,
+            isComplete: !isOutOfTime
         )
     }
 
     /// Climbs from the field to the window. At each level the siblings before the field come first,
     /// nearest first: in a chat that is the newest message above the composer.
+    ///
+    /// The tree also lists text that a floating composer covers. Parts laid out side by side do not
+    /// overlap, so text inside the area of the part being climbed out of is behind it, and is left out.
     private func surroundings(of focused: AXUIElement, window: AXUIElement, clip: CGRect) -> [AppTextFragment] {
         var found: [AppTextFragment] = []
         var current = focused
+        var inner = node(focused)?.frame ?? .null
         for _ in 0..<60 where !isOutOfTime && !CFEqual(current, window) {
             guard let parent = element(kAXParentAttribute, of: current), let info = node(parent) else { break }
             let index = info.children.firstIndex { CFEqual($0, current) } ?? info.children.count
             let bounds = clipped(clip, by: info)
             let before = collect(Array(info.children[..<index]), clip: bounds, newestFirst: true)
             let after = collect(Array(info.children.dropFirst(index + 1)), clip: bounds, newestFirst: false)
-            found = before + found + after
+            let isBehind = { (fragment: AppTextFragment) in
+                inner.contains(CGPoint(x: fragment.visible.midX, y: fragment.visible.midY))
+            }
+            found = before.filter { !isBehind($0) } + found + after.filter { !isBehind($0) }
             current = parent
+            inner = info.frame ?? inner
         }
         return found
     }
@@ -250,8 +264,9 @@ nonisolated struct AppTextFragment {
         var pieces: [Substring] = []
         for line in text.split(whereSeparator: \.isNewline) {
             var rest = line
-            while rest.count > Self.maximumLineLength {
-                let limit = rest.index(rest.startIndex, offsetBy: Self.maximumLineLength)
+            // Never counts the whole rest: a one-line file of a megabyte would take minutes.
+            while let limit = rest.index(rest.startIndex, offsetBy: Self.maximumLineLength, limitedBy: rest.endIndex),
+                  limit < rest.endIndex {
                 let end = rest[..<limit].lastIndex(where: \.isWhitespace) ?? limit
                 pieces.append(rest[..<end])
                 rest = rest[end...].drop(while: \.isWhitespace)
