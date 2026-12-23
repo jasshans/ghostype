@@ -298,6 +298,8 @@ struct SuggestionSettingsStore {
         SpeedSettings.autoTuneKey,
         SpeedSettings.lightFocusChecksKey,
         SpeedSettings.lightScreenReadingKey,
+        SpeedSettings.readAppTextKey,
+        SpeedSettings.recentWindowKey,
         SpeedSettings.hostTextCheckIntervalKey,
         SpeedSettings.modelLoadingModeKey,
         SpeedSettings.quantizedKVCacheKey,

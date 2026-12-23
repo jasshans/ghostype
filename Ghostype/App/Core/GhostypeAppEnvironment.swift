@@ -194,7 +194,7 @@ final class GhostypeAppEnvironment {
         }
         let clipboardContextProvider = ClipboardContextProvider()
         let clipboardRelevanceFilter = ClipboardRelevanceFilter()
-        let screenshotContextGenerator = ScreenshotContextGenerator()
+        let screenshotContextGenerator = ScreenshotContextGenerator(appTextReader: AppTextReader())
         let visualContextCoordinator = VisualContextCoordinator(
             screenshotContextGenerator: screenshotContextGenerator,
             screenRecordingPermissionProvider: { permissionManager.screenRecordingGranted }
