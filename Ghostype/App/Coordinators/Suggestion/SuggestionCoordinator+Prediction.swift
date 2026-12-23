@@ -1597,6 +1597,13 @@ extension SuggestionCoordinator {
             focusSnapshot: snapshot,
             matching: identity
         ) else {
+            // An empty field has nothing to complete yet, but it will: read its screen text into the
+            // model now, so the first word typed does not wait for it.
+            if case .supported = snapshot.capability, let context = snapshot.context,
+               context.identity == identity, context.precedingText.allSatisfy(\.isWhitespace),
+               currentDisabledReason(focusSnapshot: snapshot) == nil {
+                prewarmEngineForCurrentField(rawContext: context)
+            }
             return
         }
 
