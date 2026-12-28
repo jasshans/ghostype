@@ -11,7 +11,7 @@ import GhostypeInference
 /// The engine serializes its one mutable llama context internally. This class is `@unchecked
 /// Sendable` rather than an `actor` so native work can execute away from MainActor.
 /// `autocompleteLock` serializes autocomplete-specific KV-cache state, while a separate
-/// `lifecycleCondition` prevents `shutdown()` from unloading the model during generation.
+/// `lifecycleCondition` prevents `shutdown()` from ever unloading the model during generation.
 
 /// Immutable runtime metadata captured after a model has been successfully prepared.
 struct PreparedLlamaRuntime: Sendable {
@@ -81,10 +81,13 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
 
     /// Coordinates model lifecycle with in-flight generation. `generate()` increments the active
     /// count on entry and decrements on exit. `shutdown()` sets the
-    /// shutting-down flag and blocks until all active operations finish before unloading.
+    /// shutting-down flag and blocks until all active operations finish before unloading. If its
+    /// timeout ends first, it does not unload and the flag stays set.
     private let lifecycleCondition = NSCondition()
     private var activeOperationCount = 0
     private var isShuttingDown = false
+    /// How often `shutdown` freed the native model. Tests read it to prove a timeout did not.
+    private(set) var modelUnloadCount = 0
 
     // MARK: - Model lifecycle
 
@@ -170,6 +173,26 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         return result
     }
 
+    // MARK: - Active operations
+
+    /// Every call that reads or decodes with the native model runs between these two, so
+    /// `shutdown` knows when the model is free. Internal so tests can hold one without a model.
+    func beginActiveOperation() throws {
+        lifecycleCondition.lock()
+        defer { lifecycleCondition.unlock() }
+        guard !isShuttingDown else {
+            throw LlamaRuntimeError.unavailable("The runtime is shutting down.")
+        }
+        activeOperationCount += 1
+    }
+
+    func endActiveOperation() {
+        lifecycleCondition.lock()
+        activeOperationCount -= 1
+        lifecycleCondition.broadcast()
+        lifecycleCondition.unlock()
+    }
+
     // MARK: - Autocomplete generation
 
     /// Prepares the prompt context, reusing cached KV state when safe, then samples a short completion.
@@ -183,20 +206,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         operationID: UUID = UUID(),
         onPartialRawText: ((String) -> Void)? = nil
     ) throws -> LlamaGenerationOutput {
-        lifecycleCondition.lock()
-        guard !isShuttingDown else {
-            lifecycleCondition.unlock()
-            throw LlamaRuntimeError.unavailable("The runtime is shutting down.")
-        }
-        activeOperationCount += 1
-        lifecycleCondition.unlock()
-
-        defer {
-            lifecycleCondition.lock()
-            activeOperationCount -= 1
-            lifecycleCondition.broadcast()
-            lifecycleCondition.unlock()
-        }
+        try beginActiveOperation()
+        defer { endActiveOperation() }
 
         autocompleteLock.lock()
         defer { autocompleteLock.unlock() }
@@ -241,20 +252,8 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         options: LlamaGenerationOptions,
         operationID: UUID = UUID()
     ) throws {
-        lifecycleCondition.lock()
-        guard !isShuttingDown else {
-            lifecycleCondition.unlock()
-            throw LlamaRuntimeError.unavailable("The runtime is shutting down.")
-        }
-        activeOperationCount += 1
-        lifecycleCondition.unlock()
-
-        defer {
-            lifecycleCondition.lock()
-            activeOperationCount -= 1
-            lifecycleCondition.broadcast()
-            lifecycleCondition.unlock()
-        }
+        try beginActiveOperation()
+        defer { endActiveOperation() }
 
         autocompleteLock.lock()
         defer { autocompleteLock.unlock() }
@@ -644,13 +643,15 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
     /// sequences and the loaded model. Blocking is intentional: callers should dispatch this off
     /// the main thread via `Task.detached` when UI responsiveness matters.
     ///
-    /// `timeoutSeconds` caps the wait for in-flight work to drain. On timeout we still proceed
-    /// with `engine.unloadModel()` so the caller (typically `applicationWillTerminate`) does not
-    /// hang the main thread on a runaway generation. A nil timeout waits indefinitely.
+    /// `timeoutSeconds` caps the whole wait, so `applicationWillTerminate` cannot hang on a runaway
+    /// generation. On timeout the model stays loaded, because freeing it under a running operation
+    /// is a use-after-free. New work stays refused, and a later `shutdown` or the engine's own
+    /// destructor frees the model. A nil timeout waits indefinitely.
     func shutdown(timeoutSeconds: TimeInterval? = nil) {
+        let deadline = timeoutSeconds.map { Date(timeIntervalSinceNow: $0) }
         // The bounded (termination) path must not hang on a load in flight; it gives up instead.
-        if let timeoutSeconds {
-            guard modelLifecycleLock.lock(before: Date(timeIntervalSinceNow: timeoutSeconds)) else { return }
+        if let deadline {
+            guard modelLifecycleLock.lock(before: deadline) else { return }
         } else {
             modelLifecycleLock.lock()
         }
@@ -667,17 +668,20 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         lifecycleCondition.lock()
         isShuttingDown = true
 
-        if let timeoutSeconds {
-            let deadline = Date(timeIntervalSinceNow: timeoutSeconds)
-            while activeOperationCount > 0 {
-                if !lifecycleCondition.wait(until: deadline) { break }
-            }
-        } else {
-            while activeOperationCount > 0 {
+        while activeOperationCount > 0 {
+            if let deadline {
+                guard lifecycleCondition.wait(until: deadline) else { break }
+            } else {
                 lifecycleCondition.wait()
             }
         }
+        let isIdle = activeOperationCount == 0
         lifecycleCondition.unlock()
+        // Checked before the cache lock below: a running operation holds that lock until it ends.
+        guard isIdle else {
+            GhostypeLogger.runtime.warning("Runtime shutdown timed out; model left loaded for the running operation")
+            return
+        }
 
         // Not `resetPromptCache`, which may keep the sequence: nothing outlives the model.
         autocompleteLock.lock()
@@ -688,6 +692,7 @@ nonisolated final class LlamaRuntimeCore: @unchecked Sendable {
         abortAllRequested = false
         abortTargetLock.unlock()
         engine.unloadModel()
+        modelUnloadCount += 1
         preparedRuntime = nil
         GhostypeLogger.runtime.info("Runtime shutdown complete")
 
