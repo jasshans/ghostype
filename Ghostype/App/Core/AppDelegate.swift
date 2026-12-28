@@ -256,10 +256,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// permission reminder forever.
     ///
     /// The compromise: stop new work synchronously, then call `shutdownSync` which blocks up to
-    /// ~1.5s for in-flight `generate()` calls to drain before forcing `engine.unloadModel()`.
+    /// ~1.5s for in-flight `generate()` calls to drain, then unloads the model.
     /// In the common case (no autocomplete mid-flight) this returns in milliseconds. If a
-    /// generation is genuinely stuck, we accept the small risk of the original ggml crash over
-    /// the larger UX bug of a broken permission flow.
+    /// generation is genuinely stuck, the model is left loaded (freeing it mid-decode is a
+    /// use-after-free) and we accept the small risk of the original ggml crash over the larger
+    /// UX bug of a broken permission flow.
     func applicationWillTerminate(_ notification: Notification) {
         guard didStartServices else {
             return

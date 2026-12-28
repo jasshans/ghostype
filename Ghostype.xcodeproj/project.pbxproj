@@ -830,6 +830,7 @@
 		B24CE969DC4495C3BC886CD5 /* CaptureWindowSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC9041451137632E221D0475 /* CaptureWindowSelector.swift */; };
 		B2A6D3FC4A49BB538C7B745E /* SettingsContainerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7477366DECBE5146DD5B95F8 /* SettingsContainerView.swift */; };
 		B2C4E0AD8C6228DCAF0D22D2 /* LocalRuntimeResidencyPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0266B58BDE4910486CF2E30 /* LocalRuntimeResidencyPolicy.swift */; };
+		B2C8D8419BAF73B9E6CCB448 /* LlamaRuntimeCoreShutdownTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A06DA06A5E99105E37553CEA /* LlamaRuntimeCoreShutdownTests.swift */; };
 		B2ED72CBE4D427C9031D50CB /* LlamaRuntimeCoreIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B695270C090672B777946D4B /* LlamaRuntimeCoreIntegrationTests.swift */; };
 		B313A9719EECD03D2A145AFA /* EngineAndModelPaneView+AppleIntelligence.swift in Sources */ = {isa = PBXBuildFile; fileRef = 880E063689F6875C705AB6A8 /* EngineAndModelPaneView+AppleIntelligence.swift */; };
 		B32ACA4B91737398B2B6B69E /* SuggestionInteractionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72A87D460245DBD61D6A5C96 /* SuggestionInteractionState.swift */; };
@@ -1658,6 +1659,7 @@
 		9FEA978727915E44AE8ED689 /* InsertionSafetyGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsertionSafetyGateTests.swift; sourceTree = "<group>"; };
 		A03C7B1E2A8C6B1EEF718AD0 /* GhostBaselinePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostBaselinePolicy.swift; sourceTree = "<group>"; };
 		A051DF07B265EABEDDB8605C /* SuggestionDebugLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionDebugLogger.swift; sourceTree = "<group>"; };
+		A06DA06A5E99105E37553CEA /* LlamaRuntimeCoreShutdownTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LlamaRuntimeCoreShutdownTests.swift; sourceTree = "<group>"; };
 		A0970CDBB965BA9B35F3671E /* EmojiPaneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiPaneView.swift; sourceTree = "<group>"; };
 		A0B78CA310D4F539083C41C6 /* GhostTextPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhostTextPanelView.swift; sourceTree = "<group>"; };
 		A0D1AC35250699FB813909B5 /* fr.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = fr.txt; sourceTree = "<group>"; };
@@ -3490,6 +3492,7 @@
 			children = (
 				2BF5366A4FF8B0E24CB16205 /* LlamaDecodeGateDefaultsTests.swift */,
 				B695270C090672B777946D4B /* LlamaRuntimeCoreIntegrationTests.swift */,
+				A06DA06A5E99105E37553CEA /* LlamaRuntimeCoreShutdownTests.swift */,
 				F9F66A21D85DA2E386F62552 /* LlamaSuggestionEngineCancellationTests.swift */,
 				F4A01BB545A829A36B079577 /* LlamaSuggestionEnginePrewarmTests.swift */,
 				37ED3909CB99B8A21D388531 /* LlamaSuggestionEngineStreamingTests.swift */,
@@ -4609,6 +4612,7 @@
 				B433E9211A712B66E41DE69D /* LlamaEvalScoringTests.swift in Sources */,
 				3B89BA936DA78023F5283F66 /* LlamaModelLoadingModeTests.swift in Sources */,
 				B2ED72CBE4D427C9031D50CB /* LlamaRuntimeCoreIntegrationTests.swift in Sources */,
+				B2C8D8419BAF73B9E6CCB448 /* LlamaRuntimeCoreShutdownTests.swift in Sources */,
 				BF9F13525E401FE2EC1728DC /* LlamaSuggestionEngineCancellationTests.swift in Sources */,
 				FCDC9F617E5C0DF02A79EDAE /* LlamaSuggestionEnginePrewarmTests.swift in Sources */,
 				061D6876D03A26A0CFAB1E95 /* LlamaSuggestionEngineStreamingTests.swift in Sources */,
