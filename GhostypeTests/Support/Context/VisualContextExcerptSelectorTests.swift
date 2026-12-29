@@ -60,13 +60,14 @@ final class VisualContextExcerptSelectorTests: XCTestCase {
         )
     }
 
-    /// Duplicates are detected case-insensitively after sanitization; the earliest copy is kept.
-    func test_dedupesCaseInsensitivelyKeepingEarliest() {
+    /// Duplicates are detected case-insensitively after sanitization; the copy nearest to the field
+    /// is kept, here the latest line.
+    func test_dedupesCaseInsensitivelyKeepingLatest() {
         let lines = ["Hello There friend", "hello there friend", "Other line here"]
             .map { OCRTextHygiene.OCRLine(text: $0, confidence: 1) }
         XCTAssertEqual(
             VisualContextExcerptSelector.select(lines: lines, fieldText: "", focusBounds: nil, maxCharacters: 4000),
-            "Hello There friend\nOther line here"
+            "hello there friend\nOther line here"
         )
     }
 
@@ -94,6 +95,11 @@ final class VisualContextExcerptSelectorTests: XCTestCase {
         let section = BaseCompletionPromptRenderer.screenLabel + excerpt
         XCTAssertLessThanOrEqual(TokenCountEstimator.estimate(section), BaseCompletionPromptRenderer.screenTokenShare(of: 1100))
         XCTAssertLessThanOrEqual(section.count, 3000)
+    }
+
+    func test_keepsTheCopyOfARepeatedLineNearestToTheField() {
+        let lines = [line("Ok", x: 0.4, y: 0.9), line("See you there", x: 0.4, y: 0.6), line("ok", x: 0.4, y: 0.25)]
+        XCTAssertEqual(select(lines, budget: 200), "See you there\nok")
     }
 
     func test_nonPositiveBudgetReturnsEmpty() {

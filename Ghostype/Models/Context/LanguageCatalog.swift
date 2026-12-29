@@ -61,6 +61,7 @@ enum LanguageCatalog {
         LanguageOption(code: "it", name: "Italian", nativeLabel: "Italiano (Italian)", tokensPerWord: 1.5),
         LanguageOption(code: "pt", name: "Portuguese", nativeLabel: "Português (Portuguese)", tokensPerWord: 1.5),
         LanguageOption(code: "nl", name: "Dutch", nativeLabel: "Nederlands (Dutch)", tokensPerWord: 1.6),
+        LanguageOption(code: "ro", name: "Romanian", nativeLabel: "Română (Romanian)", tokensPerWord: 1.7),
         LanguageOption(code: "ru", name: "Russian", nativeLabel: "Русский (Russian)", tokensPerWord: 2.0),
         LanguageOption(
             code: "zh-Hans",

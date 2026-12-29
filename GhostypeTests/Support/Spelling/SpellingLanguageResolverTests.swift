@@ -105,4 +105,15 @@ final class SpellingLanguageResolverTests: XCTestCase {
             .german
         )
     }
+
+    /// Romanian has no dictionary here. Typed without diacritics it got English corrections.
+    func test_shortRomanianIsUnsupportedWhileDictionaryLanguagesAreNot() {
+        func isUnsupported(_ text: String) -> Bool {
+            SpellingLanguageResolver.isUnsupported(
+                text, enabledLanguages: [.english, .german, .spanish],
+                userLanguages: ["English", "Spanish", "Romanian", "German"])
+        }
+        for text in ["nu inteleg", "da, sunteti", "ce faci astazi"] { XCTAssertTrue(isUnsupported(text), text) }
+        for text in ["I do not know", "no lo entiendo", "ich verstehe nicht"] { XCTAssertFalse(isUnsupported(text), text) }
+    }
 }

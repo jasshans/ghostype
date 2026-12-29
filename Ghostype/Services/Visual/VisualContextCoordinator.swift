@@ -439,7 +439,9 @@ final class VisualContextCoordinator {
         // stays put. The kept text takes the new capture's age, since it still describes the screen.
         let current = activeAugmentationSession?.excerpt
         let adopted: VisualContextExcerpt
-        if let current, !VisualContextExcerptStability.isMaterialChange(from: current.text, to: excerpt.text) {
+        if let current, !VisualContextExcerptStability.isMaterialChange(
+            from: current.text, to: excerpt.text, isAppText: current.isAppText && excerpt.isAppText
+        ) {
             adopted = current
             if current.text != excerpt.text {
                 GhostypeLogger.app.debug("Visual context refresh kept the current excerpt; only OCR jitter changed")

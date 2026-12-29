@@ -287,7 +287,9 @@ extension SuggestionCoordinator {
             // Start the continuation against the text the host is about to publish instead of
             // idling through the publish poll first; the poll below validates the bet (see
             // dispatchSpeculativePostAcceptanceGeneration).
-            if !hasPreparedContinuation {
+            // shortcut: a prefetch still running is stopped and asked again here; hand it over to this
+            // request if fast Tabbing still waits too often.
+            if !hasPreparedContinuation, !hasCachedSuggestion(for: expected) {
                 dispatchSpeculativePostAcceptanceGeneration(expected: expected, insertionChunk: insertionText)
             }
             // Wait for the host to actually publish the inserted text before regenerating. A bare
@@ -312,6 +314,8 @@ extension SuggestionCoordinator {
                 liveContext: liveContext
             )
             schedulePostInsertionRefresh()
+            // From the first Tab on: the next ghost gets the time the remaining Tabs take.
+            prefetchContinuation(after: advancedSession, rawContext: rawContext, maximumRemaining: .max)
             let workID = currentWorkID
             deferAcceptanceBookkeeping { [weak self] in
                 self?.logStage(

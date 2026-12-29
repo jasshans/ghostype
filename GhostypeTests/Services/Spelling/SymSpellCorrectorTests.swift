@@ -27,6 +27,14 @@ final class SymSpellCorrectorTests: XCTestCase {
         XCTAssertEqual(makeLoadedCorrector().bestCorrection(for: "seperate"), "separate")
     }
 
+    func test_missingApostropheOrAccentBeatsAMoreCommonWord() {
+        let corrector = SymSpellCorrector(preloadLanguage: nil)
+        corrector.loadForTesting(contents: "didst 335242\ndidn't 300000\nestar 14260533\nestaré 212336")
+        XCTAssertEqual(corrector.bestCorrection(for: "didnt"), "didn't")
+        XCTAssertEqual(corrector.bestCorrection(for: "Didnt"), "Didn't")
+        XCTAssertEqual(corrector.bestCorrection(for: "estare"), "estaré")
+    }
+
     func test_transfersCapitalization() {
         XCTAssertEqual(makeLoadedCorrector().bestCorrection(for: "Teh"), "The")
     }

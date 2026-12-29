@@ -42,4 +42,22 @@ enum TypoGate {
         }
         return .offerCorrection(word: current.word, correctedWord: corrected)
     }
+
+    /// Whether the finished `word` before the caret is probably a name: it has a capital inside a
+    /// sentence, or it is written with a capital elsewhere in `otherText`. German writes every noun
+    /// with a capital, so there only the second sign counts.
+    /// shortcut: a capitalised typo inside a sentence ("on Teusday") is taken for a name too; tell them
+    /// apart with a list of names if people miss that correction.
+    static func looksLikeName(_ word: String, precedingText: String, otherText: String, isGerman: Bool) -> Bool {
+        let before = precedingText.range(of: word, options: .backwards).map { precedingText[..<$0.lowerBound] } ?? ""
+        let sentence = before.reversed().drop { $0 == " " || $0 == "\u{00A0}" }
+        if !isGerman, word.first?.isUppercase == true, let last = sentence.first,
+           last.isLetter || last.isNumber || last == "," || last == ".",
+           !SentenceBoundaryClassifier.endsSentence(String(before)) {
+            return true
+        }
+        return "\(before) \(otherText)".split { !$0.isLetter }.contains {
+            $0.first?.isUppercase == true && TypoCaseTransfer.sameLetters(String($0).lowercased(), word.lowercased())
+        }
+    }
 }

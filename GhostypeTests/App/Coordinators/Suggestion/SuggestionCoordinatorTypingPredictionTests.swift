@@ -501,6 +501,35 @@ final class SuggestionCoordinatorTypingPredictionTests: XCTestCase {
             identityKey: prefetched.suggestionSessionIdentityKey, precedingText: prefetched.precedingText))
     }
 
+    /// The ghost after this one is requested at the first Tab, so the last Tab finds it ready.
+    func testTabbingThroughAGhostPreparesTheNextOne() async {
+        let engine = ControlledTypingEngine()
+        let rig = makeRig(engine, engineKind: .llamaOpenSource)
+        defer { rig.coordinator.stop(); engine.finishAll() }
+        rig.coordinator.schedulePrediction()
+        await waitUntil { engine.requests.count == 1 }
+        engine.finish("you the")
+        await waitUntil { rig.interactionState.activeSession != nil }
+
+        XCTAssertTrue(rig.coordinator.acceptCurrentSuggestion())
+        await waitUntil { engine.requests.count == 2 }
+        XCTAssertEqual(engine.requests[1].context.precedingText, "I'll send you the")
+        engine.finish(" report today", request: 1)
+        await rig.coordinator.continuationPrefetchTask?.value
+        XCTAssertEqual(rig.interactionState.activeSession?.remainingText, " the")
+
+        XCTAssertTrue(rig.coordinator.acceptCurrentSuggestion())
+        XCTAssertNil(rig.coordinator.pendingSpeculativeContext)
+        // One more Tab before the host shows the last word: it takes the first word of the next ghost.
+        XCTAssertTrue(rig.coordinator.acceptCurrentSuggestion())
+        XCTAssertEqual(rig.inserter.insertedChunks.joined(), "you the")
+        publish("I'll send you the", in: rig)
+        await waitUntil { rig.inserter.insertedChunks.count == 3 }
+        XCTAssertEqual(rig.inserter.insertedChunks.joined(), "you the report")
+        XCTAssertEqual(rig.interactionState.activeSession?.remainingText, " today")
+        XCTAssertFalse(engine.requests.dropFirst(2).contains { $0.context.precedingText == "I'll send you the" })
+    }
+
     private func makeRig(_ engine: ControlledTypingEngine, streaming: Bool = false, predictAhead: Bool = true,
                          engineKind: SuggestionEngineKind = .appleIntelligence, trailingText: String = "",
                          suggestWithinWords: Bool = true) -> CoordinatorRig {

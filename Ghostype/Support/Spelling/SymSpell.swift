@@ -213,11 +213,6 @@ nonisolated final class SymSpell {
         }
     }
 
-    /// The single best correction for `input`, or nil when nothing is within `maxDictionaryEditDistance`.
-    func bestSuggestion(for input: String) -> SymSpellSuggestion? {
-        lookup(input).first
-    }
-
     // MARK: - Edit distance
 
     /// Bounded Damerau optimal-string-alignment distance (allows adjacent transposition). Returns -1

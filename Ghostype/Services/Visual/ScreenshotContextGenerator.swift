@@ -188,7 +188,7 @@ final class ScreenshotContextGenerator: ScreenshotContextGenerating {
             "Visual context ready source=\(ContextSource.appText.rawValue) chars=\(text.count)",
             metadata: ["read_ms": .stringConvertible(Int((ProcessInfo.processInfo.systemUptime - started) * 1000))]
         )
-        let excerpt = VisualContextExcerpt(text: text)
+        let excerpt = VisualContextExcerpt(text: text, isAppText: true)
         lastAppText = AppTextExcerpt(identity: context.identity, excerpt: excerpt)
         return excerpt
     }

@@ -24,25 +24,25 @@ final class SymSpellTests: XCTestCase {
     }
 
     func test_exactMatchReturnsZeroDistance() {
-        let best = makeSymSpell().bestSuggestion(for: "name")
+        let best = makeSymSpell().lookup("name").first
         XCTAssertEqual(best?.term, "name")
         XCTAssertEqual(best?.distance, 0)
     }
 
     func test_transpositionIsDistanceOne() {
         // teh -> the via a single adjacent transposition.
-        let best = makeSymSpell().bestSuggestion(for: "teh")
+        let best = makeSymSpell().lookup("teh").first
         XCTAssertEqual(best?.term, "the")
         XCTAssertEqual(best?.distance, 1)
     }
 
     func test_correctsCommonMisspellings() {
         let symSpell = makeSymSpell()
-        XCTAssertEqual(symSpell.bestSuggestion(for: "recieve")?.term, "receive")
-        XCTAssertEqual(symSpell.bestSuggestion(for: "becuase")?.term, "because")
-        XCTAssertEqual(symSpell.bestSuggestion(for: "definately")?.term, "definitely")
-        XCTAssertEqual(symSpell.bestSuggestion(for: "seperate")?.term, "separate")
-        XCTAssertEqual(symSpell.bestSuggestion(for: "occured")?.term, "occurred")
+        XCTAssertEqual(symSpell.lookup("recieve").first?.term, "receive")
+        XCTAssertEqual(symSpell.lookup("becuase").first?.term, "because")
+        XCTAssertEqual(symSpell.lookup("definately").first?.term, "definitely")
+        XCTAssertEqual(symSpell.lookup("seperate").first?.term, "separate")
+        XCTAssertEqual(symSpell.lookup("occured").first?.term, "occurred")
     }
 
     func test_lookupSortsByDistanceThenFrequency() {
@@ -79,8 +79,8 @@ final class SymSpellTests: XCTestCase {
         symSpell.loadDictionary(contents: "lonely\nword notanumber\nzero 0\nnegative -3\ntabbed\t7\n\nspaced 9 extra\n")
 
         XCTAssertEqual(symSpell.wordCount, 2)
-        XCTAssertEqual(symSpell.bestSuggestion(for: "tabbed"), SymSpellSuggestion(term: "tabbed", distance: 0, count: 7))
-        XCTAssertEqual(symSpell.bestSuggestion(for: "spaced")?.count, 9)
+        XCTAssertEqual(symSpell.lookup("tabbed").first, SymSpellSuggestion(term: "tabbed", distance: 0, count: 7))
+        XCTAssertEqual(symSpell.lookup("spaced").first?.count, 9)
     }
 
     func test_duplicateEntryKeepsTheFirstCount() {
@@ -89,17 +89,17 @@ final class SymSpellTests: XCTestCase {
         symSpell.createDictionaryEntry(key: "cat", count: 999)
 
         XCTAssertEqual(symSpell.wordCount, 1)
-        XCTAssertEqual(symSpell.bestSuggestion(for: "cat")?.count, 10)
+        XCTAssertEqual(symSpell.lookup("cat").first?.count, 10)
     }
 
     func test_gibberishHasNoSuggestionWithinDistance() {
-        XCTAssertNil(makeSymSpell().bestSuggestion(for: "qwxzy"))
+        XCTAssertNil(makeSymSpell().lookup("qwxzy").first)
     }
 
     func test_emptyDictionaryReturnsNil() {
         let symSpell = SymSpell()
         XCTAssertEqual(symSpell.wordCount, 0)
-        XCTAssertNil(symSpell.bestSuggestion(for: "teh"))
+        XCTAssertNil(symSpell.lookup("teh").first)
     }
 
     func test_damerauOSADistances() {
