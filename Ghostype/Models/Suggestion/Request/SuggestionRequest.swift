@@ -62,6 +62,7 @@ struct SuggestionRequest: Equatable, Sendable {
     /// writes in German and English…"). `nil` when none are declared. Deliberately a hint, not an
     /// override: it tells the model to match the surrounding text and only fall back to the declared
     /// languages when that text is ambiguous, which protects code-switching.
+    /// Read by the Apple backend only; the llama `prompt` carries just the spelling line.
     let languageInstruction: String?
     /// Ephemeral clipboard context captured only when the user has enabled clipboard prompting.
     let clipboardContext: String?
