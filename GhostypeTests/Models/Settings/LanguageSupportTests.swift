@@ -95,6 +95,23 @@ final class LanguageSupportTests: XCTestCase {
         XCTAssertFalse(hint.contains("British spelling"))
     }
 
+    /// Measured with Gemma 4: the full hint turned the sentence after a Spanish, German or Romanian one
+    /// into English (8 of 40), and even the spelling line did when another language was listed.
+    func test_basePromptCarriesOnlyTheBritishSpellingLine() {
+        func prompt(_ languages: [String]) -> String {
+            SuggestionRequestFactory.buildRequest(
+                context: GhostypeTestFixtures.focusedInputContext(precedingText: "Ne vedem vineri. "),
+                settings: GhostypeTestFixtures.settingsSnapshot(responseLanguages: languages),
+                configuration: .standard
+            ).request.prompt
+        }
+        let spelling = "British spelling: colour, favour, organise, centre, travelled.\n\n"
+        XCTAssertEqual(prompt(["British English"]), spelling + prompt([]))
+        XCTAssertEqual(prompt(["British English", "English"]), spelling + prompt([]))
+        XCTAssertEqual(prompt(["English", "Romanian"]), prompt([]))
+        XCTAssertEqual(prompt(["British English", "Spanish"]), prompt([]))
+    }
+
     // MARK: - migration
 
     func test_migration_knownNonEnglishCodeBecomesThatLanguage() {

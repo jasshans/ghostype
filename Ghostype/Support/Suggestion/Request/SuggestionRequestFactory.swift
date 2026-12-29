@@ -131,7 +131,7 @@ enum SuggestionRequestFactory {
             maxSuffixCharacters: configuration.maxSuffixCharacters,
             customRules: customRules,
             extendedContext: activeExtendedContext,
-            languageInstruction: languageInstruction,
+            languageInstruction: LanguageCatalog.spellingInstruction(for: settings.responseLanguages),
             clipboardContext: boundedClipboardContext,
             visualContextSummary: boundedVisualContextSummary,
             surfaceContext: surfaceContext,

@@ -25,7 +25,8 @@ import Foundation
 ///
 /// Known cost: a change confined to digits (a counter, an amount), to a new line of one or two
 /// words, or to one word added to a line that already was a real line is absorbed until something
-/// larger changes.
+/// larger changes. Text the app published itself has no misreads, so there an added line counts
+/// however short it is ("Unde?"); see `addsLine`.
 nonisolated enum VisualContextExcerptStability {
     /// Beyond this many unmatched lines on either side the excerpt is treated as new without
     /// pairing.
@@ -63,9 +64,11 @@ nonisolated enum VisualContextExcerptStability {
     }
 
     /// True when `candidate` should replace `current` (and count as navigation); false when it is
-    /// the same screen as far as OCR can tell. `comparisonBudget` exists for tests.
+    /// the same screen as far as OCR can tell. `isAppText` says that neither text came from OCR.
+    /// `comparisonBudget` exists for tests.
     static func isMaterialChange(
-        from current: String, to candidate: String, comparisonBudget: Int = defaultComparisonBudget
+        from current: String, to candidate: String, isAppText: Bool = false,
+        comparisonBudget: Int = defaultComparisonBudget
     ) -> Bool {
         guard current != candidate else {
             return false
@@ -75,8 +78,10 @@ nonisolated enum VisualContextExcerptStability {
             return !lines(candidate).isEmpty
         }
 
-        var (unmatchedCurrent, unmatchedCandidate) = unmatchedLines(currentLines, lines(candidate))
-        guard unmatchedCurrent.count <= maximumUnmatchedLines, unmatchedCandidate.count <= maximumUnmatchedLines else {
+        let candidateLines = lines(candidate)
+        var (unmatchedCurrent, unmatchedCandidate) = unmatchedLines(currentLines, candidateLines)
+        guard unmatchedCurrent.count <= maximumUnmatchedLines, unmatchedCandidate.count <= maximumUnmatchedLines,
+              !(isAppText && addsLine(currentLines.map(\.words), candidateLines.map(\.words))) else {
             return true
         }
 
@@ -115,6 +120,32 @@ nonisolated enum VisualContextExcerptStability {
         }
         difference += leftover.reduce(0) { $0 + $1.scalars.count }
         return difference > max(40, current.count / 20)
+    }
+
+    /// True when `candidate` has a new line below an unchanged one, in a place where nothing went away:
+    /// a new message. A label that changes in place ("online" -> "typing…") is not one.
+    /// shortcut: a short message that repeats a line on screen ("ok"), or takes the place of a typing
+    /// bubble, is missed; compare the lines' positions if that matters.
+    private static func addsLine(_ current: [[String]], _ candidate: [[String]]) -> Bool {
+        var removed = Set<Int>(), added = Set<Int>()
+        for change in candidate.difference(from: current) {
+            switch change {
+            case let .remove(offset, _, _): removed.insert(offset)
+            case let .insert(offset, _, _): added.insert(offset)
+            }
+        }
+        var old = 0, new = 0
+        while new < candidate.count {
+            let firstOld = old, firstNew = new
+            while removed.contains(old) { old += 1 }
+            while added.contains(new) { new += 1 }
+            if firstNew > 0, old == firstOld, candidate[firstNew..<new].contains(where: { !current.contains($0) }) {
+                return true
+            }
+            old += 1
+            new += 1
+        }
+        return false
     }
 
     /// One key per line: lowercased words with digits removed, keeping only words that still have

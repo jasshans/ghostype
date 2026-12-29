@@ -277,7 +277,18 @@ extension SuggestionCoordinator {
         if let rawContext = focusModel.snapshot.context {
             prepareContinuation(after: session, rawContext: rawContext)
         }
+        // A Tab pressed while the host was still publishing the last accepted word.
+        flushQueuedPostExhaustionAcceptIfNeeded()
         return true
+    }
+
+    /// Whether `restoreSuggestionFromAnchorCache` will have a ghost once the host publishes `expected`.
+    func hasCachedSuggestion(for expected: FocusedInputSnapshot) -> Bool {
+        guard !userDefaults.bool(forKey: Self.anchorReuseDisabledDefaultsKey) else { return false }
+        return suggestionAnchorCache.remainder(
+            identityKey: FocusedInputContext(snapshot: expected, generation: 0).suggestionSessionIdentityKey,
+            precedingText: expected.precedingText
+        )?.isEmpty == false
     }
 
     /// Starts the next generation immediately after a final-chunk accept, against the snapshot
@@ -344,11 +355,7 @@ extension SuggestionCoordinator {
         ) else {
             return
         }
-        if settingsSnapshot.offerTypoCorrections,
-           let trailingWord = CaretWordContext.committedWord(in: optimistic.precedingText)?.word,
-           spellChecker.isTypo(trailingWord), !isWritingWithoutDictionary(optimistic.precedingText) {
-            return
-        }
+        guard typoGateDecision(for: optimistic) == .proceed else { return }
 
         let context = interactionState.materializeContext(from: optimistic)
         pendingSpeculativeContext = context
@@ -413,12 +420,15 @@ extension SuggestionCoordinator {
     /// or it would retire the in-flight cycle and its own result would be judged as the visible
     /// suggestion. A stale answer is simply a cache entry the live text never matches, but the engine
     /// runs one request at a time, so `dispatchGeneration` stops a prefetch still in its way.
-    func prefetchContinuation(after session: ActiveSuggestionSession, rawContext: FocusedInputSnapshot) {
+    func prefetchContinuation(
+        after session: ActiveSuggestionSession, rawContext: FocusedInputSnapshot,
+        maximumRemaining: Int = SuggestionCoordinator.continuationPrefetchRemainingCharacters
+    ) {
         guard !userDefaults.bool(forKey: Self.continuationPrefetchDisabledDefaultsKey),
               settingsSnapshot.selectedEngine != .openAICompatible else { return }
         guard !hasPrefetchedContinuation, case .continuation = session.kind else { return }
         let remaining = session.remainingText
-        guard !remaining.isEmpty, remaining.count <= Self.continuationPrefetchRemainingCharacters else { return }
+        guard !remaining.isEmpty, remaining.count <= maximumRemaining else { return }
         // The field once the ghost is typed through, from the session's own text: not the live
         // snapshot plus the remaining tail. The typed-through advance runs on the keystroke, before
         // the host publishes it, so the snapshot can still lack the characters just typed, and the
@@ -432,7 +442,8 @@ extension SuggestionCoordinator {
         ) else { return }
         hasPrefetchedContinuation = true
 
-        let context = interactionState.materializeContext(from: optimistic)
+        // Not materialized: as in `prepareContinuation`, that would make the visible ghost stale.
+        let context = FocusedInputContext(snapshot: optimistic, generation: session.baseContext.generation)
         let identityKey = context.suggestionSessionIdentityKey
         let requestBuildResult = SuggestionRequestFactory.buildRequest(
             context: context,
@@ -681,20 +692,7 @@ extension SuggestionCoordinator {
     /// `false` proceeds with a normal continuation. Kept separate
     /// so `generateFromCurrentFocus` stays within the project's cyclomatic-complexity budget.
     private func handleTypoGate(rawContext: FocusedInputSnapshot, workID: UInt64) -> Bool {
-        switch TypoGate.resolve(
-            precedingText: rawContext.precedingText,
-            settings: TypoGate.Settings(offerTypoCorrections: settingsSnapshot.offerTypoCorrections),
-            isTypo: { [personalTerms = PersonalDictionary.terms(userDefaults)] word in
-                !PersonalDictionary.contains(word, in: personalTerms) && spellChecker.isTypo(word)
-                    && !self.isWritingWithoutDictionary(rawContext.precedingText)
-            },
-            bestCorrection: {
-                bestCorrection(
-                    for: $0,
-                    precedingText: rawContext.precedingText
-                )
-            }
-        ) {
+        switch typoGateDecision(for: rawContext) {
         case .proceed:
             return false
         case let .offerCorrection(word, correctedWord):
@@ -711,24 +709,41 @@ extension SuggestionCoordinator {
         }
     }
 
+    private func typoGateDecision(for rawContext: FocusedInputSnapshot) -> TypoGateDecision {
+        TypoGate.resolve(
+            precedingText: rawContext.precedingText,
+            settings: TypoGate.Settings(offerTypoCorrections: settingsSnapshot.offerTypoCorrections),
+            isTypo: { [personalTerms = PersonalDictionary.terms(userDefaults)] word in
+                !PersonalDictionary.contains(word, in: personalTerms) && spellChecker.isTypo(word)
+                    && !self.isWritingWithoutDictionary(rawContext.precedingText)
+            },
+            bestCorrection: { bestCorrection(for: $0, in: rawContext) }
+        )
+    }
+
     /// Routes the typo to one enabled language-specific SymSpell index. The dictionaries remain
     /// separate because frequency counts from different corpora are not comparable. Ambiguous
     /// multilingual context, a cold index, or a missing SymSpell candidate all fall back to the
     /// user's automatic-language macOS spell checker.
-    private func bestCorrection(for word: String, precedingText: String) -> String? {
+    private func bestCorrection(for word: String, in rawContext: FocusedInputSnapshot) -> String? {
         let enabledLanguages = SpellingDictionaryCatalog.languages(
             for: settingsSnapshot.enabledSpellingDictionaryCodes
         )
-        guard let language = spellingLanguageResolver.resolve(
-            precedingText: precedingText,
+        let language = spellingLanguageResolver.resolve(
+            precedingText: rawContext.precedingText,
             currentWord: word,
             enabledLanguages: enabledLanguages
-        ) else {
-            return spellChecker.bestCorrection(for: word)
-        }
-
-        return symSpellCorrector.bestCorrection(for: word, language: language)
-            ?? spellChecker.bestCorrection(for: word)
+        )
+        guard let corrected = language.flatMap({ symSpellCorrector.bestCorrection(for: word, language: $0) })
+            ?? spellChecker.bestCorrection(for: word) else { return nil }
+        // A name keeps its spelling, but a missing apostrophe is still offered ("Didnt" -> "Didn't").
+        if TypoCaseTransfer.sameLetters(corrected.lowercased(), word.lowercased()) { return corrected }
+        let screen = permissionManager.screenRecordingGranted
+            ? visualContextCoordinator.excerpt(for: FocusedInputContext(snapshot: rawContext, generation: 0)) : nil
+        return TypoGate.looksLikeName(
+            word, precedingText: rawContext.precedingText,
+            otherText: "\(rawContext.trailingText) \(screen ?? "")", isGerman: language == .german
+        ) ? nil : corrected
     }
 
     /// Collapses native typo detection and correction availability into the seam guard's single

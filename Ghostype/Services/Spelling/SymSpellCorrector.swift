@@ -61,7 +61,9 @@ nonisolated final class SymSpellCorrector: @unchecked Sendable {
         }
 
         let lowered = word.lowercased()
-        guard let suggestion = symSpell.bestSuggestion(for: lowered),
+        let candidates = symSpell.lookup(lowered)
+        // A missing apostrophe or accent beats a more common word: "didnt" is "didn't", not "didst".
+        guard let suggestion = candidates.first(where: { TypoCaseTransfer.sameLetters($0.term, lowered) }) ?? candidates.first,
               suggestion.distance > 0,
               suggestion.term.lowercased() != lowered else {
             return nil

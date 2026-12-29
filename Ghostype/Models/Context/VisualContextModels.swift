@@ -91,6 +91,8 @@ nonisolated enum VisualContextStatus: Equatable, Sendable {
 /// second model summarizer because that would add latency and could invent context.
 nonisolated struct VisualContextExcerpt: Equatable, Sendable {
     let text: String
+    /// The app published this text itself, so a new line in it is really new and not a misread.
+    var isAppText = false
 }
 
 /// Session-scoped state for screenshot-derived context tied to one focused field.

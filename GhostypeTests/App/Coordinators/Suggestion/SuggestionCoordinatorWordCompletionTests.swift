@@ -192,7 +192,9 @@ final class SuggestionCoordinatorWordCompletionTests: XCTestCase {
 
         publishText("Please receive ", in: rig)
         await waitUntil { !rig.inserter.insertedChunks.isEmpty }
-        XCTAssertEqual(rig.engine.requests.map(\.prefixText), ["Please receive "])
+        // The Tab that lands may already have asked for the words after "package".
+        XCTAssertEqual(rig.engine.requests.first?.prefixText, "Please receive ")
+        XCTAssertTrue(rig.engine.requests.dropFirst().allSatisfy { $0.prefixText == "Please receive the package" })
         XCTAssertEqual(rig.inserter.insertedChunks, ["the"])
         XCTAssertEqual(rig.interactionState.activeSession?.remainingText, " package")
     }

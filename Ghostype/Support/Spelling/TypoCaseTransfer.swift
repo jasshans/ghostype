@@ -24,4 +24,12 @@ nonisolated enum TypoCaseTransfer {
 
         return correction
     }
+
+    /// Whether two words differ only in accents or apostrophes: "didnt" and "didn't", "estare" and "estaré".
+    static func sameLetters(_ first: String, _ second: String) -> Bool {
+        func letters(_ word: String) -> String {
+            word.filter(\.isLetter).folding(options: .diacriticInsensitive, locale: nil)
+        }
+        return letters(first) == letters(second)
+    }
 }

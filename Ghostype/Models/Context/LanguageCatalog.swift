@@ -61,6 +61,7 @@ enum LanguageCatalog {
         LanguageOption(code: "it", name: "Italian", nativeLabel: "Italiano (Italian)", tokensPerWord: 1.5),
         LanguageOption(code: "pt", name: "Portuguese", nativeLabel: "Português (Portuguese)", tokensPerWord: 1.5),
         LanguageOption(code: "nl", name: "Dutch", nativeLabel: "Nederlands (Dutch)", tokensPerWord: 1.6),
+        LanguageOption(code: "ro", name: "Romanian", nativeLabel: "Română (Romanian)", tokensPerWord: 1.7),
         LanguageOption(code: "ru", name: "Russian", nativeLabel: "Русский (Russian)", tokensPerWord: 2.0),
         LanguageOption(
             code: "zh-Hans",
@@ -112,7 +113,7 @@ enum LanguageCatalog {
         return result
     }
 
-    /// Builds the soft language hint injected into both prompt backends, or `nil` when the user has
+    /// Builds the soft language hint for models that follow instructions (Apple Intelligence), or `nil` when the user has
     /// declared no languages. The wording is intentionally non-forcing: match the surrounding text
     /// first, and only fall back to the declared languages when that text is too short or ambiguous
     /// to identify. That keeps a code-switcher's English text from being rewritten in German while
@@ -127,10 +128,29 @@ enum LanguageCatalog {
             + "If that text is too short or ambiguous to tell, write in \(orList)."
         // British English gets explicit spelling guidance so the model doesn't default to
         // American forms (color/organize) when the surrounding text is too short to tell.
-        if normalized.contains(where: { $0.caseInsensitiveCompare("British English") == .orderedSame }) {
-            instruction += " Use British spelling: colour, favour, organise, centre, travelled, etc."
+        if normalized.contains(where: isBritishEnglish) {
+            instruction += " Use " + britishSpelling
         }
         return instruction
+    }
+
+    /// All a base model is told about language. It continues whatever language the draft is in; the full
+    /// English hint above made the next sentence English after a Spanish, German or Romanian one, and
+    /// was sometimes suggested as text itself.
+    /// shortcut: no British spelling next to another language, because even this line pulls towards
+    /// English; add it beside an English draft if someone who writes in both misses it.
+    static func spellingInstruction(for languages: [String]) -> String? {
+        let normalized = normalize(languages)
+        guard normalized.contains(where: isBritishEnglish),
+              normalized.allSatisfy({ isBritishEnglish($0) || $0.caseInsensitiveCompare("English") == .orderedSame })
+        else { return nil }
+        return britishSpelling
+    }
+
+    private static let britishSpelling = "British spelling: colour, favour, organise, centre, travelled."
+
+    private static func isBritishEnglish(_ language: String) -> Bool {
+        language.caseInsensitiveCompare("British English") == .orderedSame
     }
 
     /// Maps the previous single-select `SuggestionLanguage` raw value onto the new list. English was

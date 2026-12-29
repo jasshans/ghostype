@@ -64,15 +64,15 @@ final class PhrasePredictionScreenContextTests: XCTestCase {
         let checkpoint = PhrasePredictionScorer.Checkpoint(wordIndex: 1, typedCharacters: 0,
             prefix: "Please confirm ", typedWordPrefix: "", expectedWord: "Tuesday")
         let scenario = scene("Morgan: Tuesday is the only free inspection slot.")
-        let settings = GhostypeTestFixtures.settingsSnapshot(userName: "Alex", responseLanguages: ["English"])
+        let settings = GhostypeTestFixtures.settingsSnapshot(userName: "Alex", responseLanguages: ["British English"])
         let current = PhrasePredictionScreenContext.request(checkpoint: checkpoint, scenario: scenario,
             condition: .screen, settings: settings, configuration: .standard)
         let compact = PhrasePredictionScreenContext.request(checkpoint: checkpoint, scenario: scenario,
             condition: .screen, settings: settings, configuration: .standard, promptVariant: "compact-surface")
         XCTAssertTrue(current.prompt.contains("App: Mail"))
         XCTAssertFalse(compact.prompt.contains("App: Mail"))
-        XCTAssertTrue(current.prompt.contains("Match the language"))
-        XCTAssertTrue(compact.prompt.contains("Match the language"))
+        XCTAssertTrue(current.prompt.contains("British spelling"))
+        XCTAssertTrue(compact.prompt.contains("British spelling"))
         XCTAssertEqual(current.context, compact.context)
         XCTAssertEqual(current.prefixText, compact.prefixText)
         XCTAssertEqual(current.visualContextSummary, compact.visualContextSummary)

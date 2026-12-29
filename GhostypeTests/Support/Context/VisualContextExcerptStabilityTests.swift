@@ -115,6 +115,21 @@ final class VisualContextExcerptStabilityTests: XCTestCase {
             + "\n" + current.components(separatedBy: "\n").dropFirst().joined(separator: "\n")))
     }
 
+    // MARK: - Text the app published itself
+
+    func test_shortNewMessageCountsOnlyInAppText() {
+        let chat = "Ana Pop\nonline\nSee you at the station tomorrow"
+        for message in ["Unde?", "What time?", "Wann denn?", "La ce oră?", "Cât costă?", "¿Dónde?"] {
+            let changed = chat + "\n" + message
+            XCTAssertTrue(VisualContextExcerptStability.isMaterialChange(from: chat, to: changed, isAppText: true), message)
+            XCTAssertFalse(isMaterial(chat, changed), message)
+        }
+        for same in [chat.replacingOccurrences(of: "online", with: "typing…"),
+                     chat.replacingOccurrences(of: "online\n", with: ""), chat + "\n12:45"] {
+            XCTAssertFalse(VisualContextExcerptStability.isMaterialChange(from: chat, to: same, isAppText: true), same)
+        }
+    }
+
     // MARK: - Bounded work
 
     func test_runningOutOfComparisonBudgetCountsAsMaterial() {

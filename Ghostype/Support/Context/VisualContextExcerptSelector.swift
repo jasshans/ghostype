@@ -21,14 +21,13 @@ nonisolated enum VisualContextExcerptSelector {
         isRecognized: Bool = true
     ) -> String {
         guard maxCharacters > 0, maxTokens > 0 else { return "" }
-        var seen = Set<String>()
         let candidates = lines.enumerated().compactMap { index, line -> Candidate? in
             let cleaned = OCRTextHygiene.clean(lines: [line], fieldText: fieldText, maxChars: maxCharacters, isRecognized: isRecognized)
             // Confidence/line hygiene has already removed corrupt recognition. The legacy
             // token-level OCR filter drops every number and unrecognized English word, erasing
             // deadlines, amounts and names. Preserve those facts in the richer local excerpt.
             let text = PromptContextSanitizer.sanitize(cleaned)
-            guard !text.isEmpty, seen.insert(text.lowercased()).inserted else { return nil }
+            guard !text.isEmpty else { return nil }
             let score: Double
             if let bounds = line.boundingBox, let focus = focusBounds {
                 // A neighboring message in the editor's column outranks a equally close sidebar.
@@ -41,12 +40,15 @@ nonisolated enum VisualContextExcerptSelector {
             }
             return Candidate(index: index, text: text, score: score)
         }
+        var seen = Set<String>()
         var remaining = maxCharacters
         var remainingTokens = maxTokens
         var selected: [(Int, String)] = []
         for candidate in candidates.sorted(by: { $0.score == $1.score ? $0.index < $1.index : $0.score < $1.score }) {
             let index = candidate.index
             let text = candidate.text
+            // Of a repeated line ("ok"), the copy nearest to the field stays: the latest message.
+            guard seen.insert(text.lowercased()).inserted else { continue }
             let separator = selected.isEmpty ? 0 : 1
             guard remaining > separator, remainingTokens > 0 else { break }
             let tokens = TokenCountEstimator.estimate(text)

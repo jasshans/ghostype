@@ -41,6 +41,20 @@ final class TypoGateTests: XCTestCase {
         XCTAssertEqual(resolve(precedingText: "ask Ghostype ", typos: ["Ghostype"]), .proceed)
     }
 
+    func test_recognizesNames() {
+        func isName(_ word: String, after before: String, other: String = "", isGerman: Bool = false) -> Bool {
+            TypoGate.looksLikeName(word, precedingText: before + word + " ", otherText: other, isGerman: isGerman)
+        }
+        XCTAssertTrue(isName("Figma", after: "open "))
+        XCTAssertTrue(isName("Figma", after: "Hi Ana, "))
+        XCTAssertTrue(isName("figma", after: "open ", other: "Shared in Figma today"))
+        XCTAssertTrue(isName("Popesku", after: "ask Dr. "))
+        XCTAssertTrue(isName("Figma", after: "Das ist ", other: "Figma", isGerman: true))
+        for start in ["", "Done. ", "Really? ", "Hi Ana,\n"] { XCTAssertFalse(isName("Teh", after: start), start) }
+        XCTAssertFalse(isName("teh", after: "open "))
+        XCTAssertFalse(isName("Feler", after: "Das ist ein ", isGerman: true), "German nouns have capitals too")
+    }
+
     func test_offersNothingWhenCorrectionsAreOff() {
         XCTAssertEqual(resolve(precedingText: "hi nmae ", offer: false, typos: ["nmae"],
                                corrections: ["nmae": "name"]), .proceed)

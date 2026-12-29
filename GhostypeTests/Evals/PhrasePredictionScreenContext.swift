@@ -59,7 +59,7 @@ enum PhrasePredictionScreenContext {
             userName: request.userName, trailingText: context.trailingText,
             maxSuffixCharacters: request.maxSuffixCharacters, customRules: request.customRules,
             extendedContext: request.extendedContext,
-            languageInstruction: promptVariant == "compact-language" ? compactLanguage : request.languageInstruction,
+            languageInstruction: promptVariant == "compact-language" ? compactLanguage : LanguageCatalog.spellingInstruction(for: languages),
             clipboardContext: request.clipboardContext, visualContextSummary: request.visualContextSummary,
             surfaceContext: request.surfaceContext, usesCompactSurfaceContext: promptVariant == "compact-surface",
             tokenBudget: SuggestionRequestFactory.promptTokenBudget(
